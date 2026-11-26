@@ -10,35 +10,12 @@ import time
 import cv2
 from picamera2 import Picamera2
 
-# Use these same capture settings in the detection code.
-FRAME_SIZE = (1332, 990)
-SENSOR_MODE = {"output_size": FRAME_SIZE, "bit_depth": 10}
-TARGET_FPS = 120
-FRAME_DURATION_US = int(1_000_000 / TARGET_FPS)
+from camera_config import FRAME_SIZE, capture_frame, configure_camera
+
 SHOW_EVERY = 4  # Capture every frame; display every fourth at half size.
 
 with Picamera2() as camera:
-    print("Camera properties:", camera.camera_properties)
-    # Read modes before configure(): querying them changes the configuration.
-    modes = camera.sensor_modes
-    print("Sensor modes:")
-    for mode in modes:
-        print(f"  {mode['size']}  {mode['bit_depth']} bits  up to {mode['fps']:.1f} fps")
-
-    if not any(mode["size"] == FRAME_SIZE and mode["bit_depth"] == 10
-               and mode["fps"] >= 119 for mode in modes):
-        raise RuntimeError("Camera does not advertise the required 1332x990 10-bit 120 fps mode.")
-
-    config = camera.create_video_configuration(
-        main={"size": FRAME_SIZE, "format": "RGB888"},
-        sensor=SENSOR_MODE,
-        controls={"FrameDurationLimits": (FRAME_DURATION_US, FRAME_DURATION_US)},
-    )
-    camera.configure(config)
-    selected = camera.camera_configuration()["sensor"]
-    print("Sensor mode in use:", selected)
-    if any(selected[key] != value for key, value in SENSOR_MODE.items()):
-        raise RuntimeError(f"Requested {SENSOR_MODE}, but selected {selected}.")
+    configure_camera(camera)
     camera.start()
     total_skipped = 0
     try:
@@ -55,12 +32,7 @@ with Picamera2() as camera:
         last_timestamp = None
         while True:
             # Capture the image and metadata together. RGB888 uses BGR order.
-            request = camera.capture_request()
-            try:
-                frame = request.make_array("main")
-                metadata = request.get_metadata()
-            finally:
-                request.release()
+            frame, metadata = capture_frame(camera)
 
             timestamp = metadata["SensorTimestamp"]
             period_ns = metadata["FrameDuration"] * 1000
@@ -88,7 +60,7 @@ with Picamera2() as camera:
                 cv2.imshow("Camera test", cv2.resize(frame, display_size))
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
-                if cv2.getWindowProperty("Camera test", cv2.WND_PROP_VISIBLE) < 1:
+                if cv2.getWindowProperty("Camera test", cv2.WND_PROP_VISIBLE) == 0:
                     break
     except KeyboardInterrupt:
         print("\nCamera test stopped.")

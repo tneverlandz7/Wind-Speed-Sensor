@@ -1,0 +1,6 @@
+# Local tuning and diagnostic images; share deliberately if needed.
+colour_settings.json
+colour_snapshots/
+
+# Local planning documents and drafts.
+/docs/
