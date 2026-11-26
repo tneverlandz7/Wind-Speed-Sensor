@@ -1,6 +1,7 @@
 """Guided ROI/pivot and fixed-camera setup. Run on Pi desktop: python sensor_setup.py."""
 
 from dataclasses import asdict
+import math
 import time
 
 import cv2
@@ -31,7 +32,7 @@ def choose_roi(frame, enabled=True):
     width = 1000
     scale = width / frame.shape[1]
     image = cv2.resize(frame, (width, round(frame.shape[0] * scale)))
-    window = 'CROPPING: drag around pivot AND whole dowel swing, Enter accepts, Esc cancels'
+    window = 'CROPPING: drag around pivot AND whole patch movement, Enter accepts, Esc cancels'
     x, y, w, h = cv2.selectROI(window, image, fromCenter=False, showCrosshair=True)
     cv2.destroyWindow(window)
     if w == 0 or h == 0:
@@ -74,12 +75,23 @@ def choose_pivot(frame, roi):
         cv2.destroyAllWindows()
 
 
+def build_tracking_setup(roi, pivot, colour, controls, reference=None):
+    """A broad patch on the acrylic is tracked by its centre, not a fitted strip."""
+    tracking = dict(roi=roi, pivot=pivot, marker_mode='patch', **asdict(colour))
+    if reference is not None:
+        if not reference.valid or reference.centre is None or reference.area is None:
+            raise ValueError('A valid patch is needed before saving its reference geometry.')
+        tracking['patch_radius'] = math.hypot(reference.centre[0] - pivot[0], reference.centre[1] - pivot[1])
+        tracking['patch_area'] = reference.area
+    return make_setup(tracking, controls)
+
+
 def main():
     tuning_path = ROOT / 'colour_settings.json'
     if not tuning_path.exists():
         raise ValueError('Run colour_test.py, tune the actual marker and press s before setup.')
     colour = load_settings(tuning_path)
-    print('SETUP: steady tunnel lighting, continuous colour strip on rigid dowel.')
+    print('SETUP: steady tunnel lighting, coloured patch fixed to the acrylic sheet.')
     print('Crop is FIXED: it must include the pivot and the marker through its WHOLE swing.')
     crop_enabled = input('Enable cropping to speed processing? [Y/n]: ').strip().lower() != 'n'
     from picamera2 import Picamera2
@@ -119,11 +131,11 @@ def main():
             cv2.destroyAllWindows()
             roi = choose_roi(frame, crop_enabled)
             pivot = choose_pivot(frame, roi)
-            tracking = dict(roi=roi, pivot=pivot, **asdict(colour))
-            setup = make_setup(tracking, controls)
+            setup = build_tracking_setup(roi, pivot, colour, controls)
             config = tracking_config(setup)
             print(f"Cropping {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={roi}; pivot={pivot}.")
-            print('Verify the fitted line through the ENTIRE swing. Boundary contact is invalid.')
+            print('Verify the green line runs from pivot to patch centre through the ENTIRE swing.')
+            print('Boundary contact is invalid; multiple matching patches are ambiguous.')
             print('s saves setup; q cancels. No calibration is performed here.')
             while True:
                 frame, _ = capture_frame(camera)
@@ -131,12 +143,13 @@ def main():
                 row = {'raw_angle_deg': result.angle_deg, 'angle_deg': None,
                        'wind_speed_m_s': None, 'status': result.status}
                 cv2.imshow('Verify setup', render_observation(frame, result, setup, row,
-                           'Raw orientation only - no baseline yet. s save | q cancel'))
+                           'PATCH centre tracking | s save reference geometry | q cancel'))
                 key = cv2.waitKey(50) & 0xFF
                 if key == ord('s'):
                     if not result.valid:
                         print('Cannot save with invalid marker detection; correct setup/tuning first.')
                         continue
+                    setup = build_tracking_setup(roi, pivot, colour, controls, result)
                     save_setup(SETUP_PATH, setup)
                     print(f'Saved {SETUP_PATH}. Run calibrate.py next.')
                     return

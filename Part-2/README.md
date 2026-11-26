@@ -22,7 +22,7 @@ program does not silently use a partial marker.
 | [camera_config.py](camera_config.py) | Camera settings shared by both programs |
 | [colour_processing.py](colour_processing.py) | Colour masking, candidate filtering and saved settings/images |
 | [sensor_setup.py](sensor_setup.py) | Guided crop/pivot selection, camera controls and tracking preview |
-| [dowel_tracking.py](dowel_tracking.py) | Shared cropped-marker geometry and signed-angle detection |
+| [dowel_tracking.py](dowel_tracking.py) | Shared cropped patch-centre tracking and signed-angle detection; optional legacy strip mode |
 | [calibrate.py](calibrate.py) | Guided reference-speed collection, fitting and separate validation |
 | [calibration_model.py](calibration_model.py) | Signed monotonic interpolation, model files and validation reports |
 | [wind_sensor.py](wind_sensor.py) | Live calibrated speed, crop warnings and CSV logging |
@@ -203,7 +203,7 @@ if closing the window does not stop the program.
 ## 6. Tune the marker colour
 
 Use the intended tunnel lighting, a plain contrasting background and a clearly
-coloured strip on the dowel. Start with the tunnel off.
+coloured patch fixed to the acrylic sheet. Start with the tunnel off.
 
 ### Establish brightness and colour first
 
@@ -334,9 +334,16 @@ measure actual capture and processing rates on the Pi.
 ## Final program workflow
 
 Complete the installation and environment steps above, then follow this order.
-Use the actual tunnel camera position, lighting, pivot and a **continuous coloured
-strip** along one side of the rigid dowel, away from the pivot. A single small dot
-or separate dots are not the marker geometry this tracker expects.
+Use the actual tunnel camera position, lighting, pivot and a **coloured patch on
+the acrylic sheet**, away from the pivot. Setup now uses **patch-centre tracking**:
+it finds the centre of the selected colour shape and measures the direction from
+the pivot to that centre. It does not require a long strip or a patch aligned with
+the dowel. The patch must stay fixed to the rotating assembly and remain visible.
+
+This corrects the earlier strip-only assumption, which could report `no marker`
+for a broad patch even though `colour_test.py` found its colour. After updating,
+**rerun setup and calibration**; old strip-mode setup/calibration must not be used
+as patch-mode calibration.
 
 ### A. Save colour tuning
 
@@ -376,7 +383,8 @@ uses the entire captured frame and can be slower.
 
 Next click the pivot centre inside that region and press **Enter**. In the final
 verification view, sweep the dowel through its full movement. You should see a
-single fitted line, `ok`, and a raw orientation angle. Press **s** to save only
+green dot at the patch centre, a green line from the pivot to that centre, `ok`,
+and a raw orientation angle. Press **s** to save only
 when detection is valid, or **q** to cancel. Cancellation preserves earlier setup.
 
 The saved `sensor_setup.json` includes the crop, pivot, HSV, geometry limits,
@@ -384,9 +392,12 @@ actual applied exposure/gain/white-balance values and camera settings. Calibrati
 and normal measurement both load this same setup and automatically reapply its
 fixed camera controls.
 
-The fitted line points from the pivot towards the strip: 0° is downward and a
-positive angle points to the right. Raw orientation becomes deflection only after
-subtracting the explicitly measured no-wind baseline.
+The line is the **pivot-to-patch vector**, not a straight-line fit through the
+patch. 0° points downward; a positive angle points to the right. Its fixed offset
+relative to the dowel is handled by subtracting the measured no-wind baseline.
+Click the true rotation centre, not the patch centre, during pivot selection.
+The angle is an image-plane measurement: view the motion as squarely as possible,
+and validate it over the full movement in the actual tunnel geometry.
 
 **Crop warning:** the full-scene preview always draws the processing boundary.
 Boundary contact turns it red and gives `crop boundary`, with no numeric angle
@@ -395,12 +406,22 @@ the boundary also blocks the reading. Enlarge/reselect the ROI, improve the
 background or retune colour instead of ignoring the warning. Colour pixels
 outside the ROI are not processed at all.
 
-Tracker defaults require a strip at least 60 pixels long, aspect ratio at least
-4, line within 25 pixels of the selected pivot, and RMS contour-to-line distance
-at most 8 pixels. The last measure includes strip half-width. These are starting
-geometry tolerances, not physical accuracy specifications. If different tolerances
-are needed, change the tracking values passed by `sensor_setup.py`, rerun setup
-and recalibrate; don't hand-edit the fingerprinted JSON file.
+When you press **s**, setup saves the patch's apparent area and distance from the
+pivot as reference geometry. During calibration/measurement, a distance change
+beyond **20%**, or area change beyond **25%**, makes the reading invalid. This
+helps reject occlusion and unrelated colour objects; it is not proof of identity.
+The patch centre must be at least 10 pixels from the pivot for a usable direction.
+Multiple eligible patches are ambiguous rather than blindly selecting the largest.
+
+A patch that looks distorted or changes apparent distance because of perspective
+may need the camera repositioned or a more appropriate geometric model. Check the
+whole swing after saving. These tolerances are starting safeguards, not physical
+accuracy specifications.
+
+The tracker also retains `marker_mode='strip'` for existing strip-based code/tests,
+with length/aspect/line checks. New `sensor_setup.py` profiles explicitly use
+`marker_mode='patch'`. Do not hand-edit a fingerprinted profile to switch modes;
+rerun setup and calibration instead.
 
 ### C. Collect and build a calibration
 
@@ -473,7 +494,7 @@ The program checks that the saved setup and calibration agree, reapplies fixed
 camera controls, then reports signed deflection and calibrated speed. **It does
 not automatically zero at startup**—the tunnel may already be running.
 
-The preview shows the full scene, the ROI boundary, pivot, fitted line, angle,
+The preview shows the full scene, the ROI boundary, pivot, patch centre, pivot-to-patch line, angle,
 speed, status and performance. Press **q** in the preview or **Ctrl+C** in the
 terminal to stop. The preview updates at most about 10 times per second; capture
 and angle analysis continue between display updates. Set `SHOW_PREVIEW = False`
@@ -534,7 +555,9 @@ validated tracking or calibrated wind-speed accuracy.
 | Exposure/gain sliders do nothing | Press **l**; the camera overrides them in automatic mode. |
 | Empty colour mask | Check hue bounds, lower S/V thresholds and exposure. Ensure S low ≤ S high and V low ≤ V high. |
 | Extra candidates | Check reflections and background colours; refine HSV before filtering by area. |
-| Marker disappears during motion | Check exposure blur, glare, clipping, thresholds and whether cleanup removes a thin strip. |
+| Colour test sees the patch but setup says `no marker` | Update to patch-centre tracking and rerun setup. Check that the patch is inside the ROI and the saved HSV/area settings match. |
+| `patch radius changed` / `patch area changed` | Check pivot placement, occlusion, perspective and whether the correct patch is selected. Reverify setup instead of silently accepting a different object. |
+| Marker disappears during motion | Check exposure blur, glare, clipping, HSV, cleanup and the saved patch area/radius checks. |
 | Startup error reading saved tuning | Stop the program, correct or rename `colour_settings.json`, then restart. |
 | Files are missing or old after `git pull` | Ensure the changes were committed and pushed from the development computer. |
 

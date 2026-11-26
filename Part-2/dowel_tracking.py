@@ -1,4 +1,4 @@
-"""Track one continuous colour strip on a rigid, pivoted dowel using OpenCV."""
+"""Track a coloured patch or strip on a rigid assembly rotating about a pivot."""
 from dataclasses import dataclass
 import math
 from numbers import Real
@@ -27,6 +27,12 @@ class TrackingConfig:
     max_pivot_distance: float = 25
     border_margin: int = 2
     max_line_error: float = 8
+    marker_mode: str = 'strip'  # Existing strip profiles remain explicit; setup uses patch.
+    patch_radius: float | None = None
+    patch_area: float | None = None
+    patch_radius_tolerance: float = 0.2
+    patch_area_tolerance: float = 0.25
+    min_patch_distance: float = 10
 
     def __post_init__(self):
         if (not isinstance(self.roi, (tuple, list)) or len(self.roi) != 4
@@ -49,6 +55,18 @@ class TrackingConfig:
                 raise ValueError(f'{name} must be finite and positive.')
         if type(self.border_margin) is not int or self.border_margin < 0:
             raise ValueError('border_margin must be a nonnegative integer.')
+        if self.marker_mode not in ('patch', 'strip'):
+            raise ValueError('marker_mode must be patch or strip.')
+        for name in ('patch_radius', 'patch_area', 'min_patch_distance'):
+            value = getattr(self, name)
+            if value is None and name != 'min_patch_distance':
+                continue
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{name} must be finite and positive.')
+        for name in ('patch_radius_tolerance', 'patch_area_tolerance'):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or not 0 < value <= 1:
+                raise ValueError(f'{name} must be between zero (exclusive) and one.')
         settings = ColourSettings(self.lower, self.upper, self.min_area, self.cleanup)
         for name in ('lower', 'upper'):
             object.__setattr__(self, name, getattr(settings, name))
@@ -65,10 +83,17 @@ class TrackingResult:
     mask: np.ndarray
     centre: tuple | None = None
     line: tuple | None = None
+    area: float | None = None
 
 
 def detect_dowel(frame, config):
-    """Detect one plausible straight strip without changing the BGR input.
+    """Detect a marker without changing the BGR input.
+
+    Patch mode measures the vector from the pivot to the colour contour centroid;
+    it does not require a long strip or alignment of a strip with the pivot.
+    Saved patch radius/area reject large changes from occlusion or replacement.
+    This requires a fixed marker and approximately image-plane rotation.
+    Strip mode fits the long strip axis as before.
 
     Only the ROI is colour-processed. Angles use atan2(dx, dy): zero downward,
     positive right, with the vector oriented from pivot toward marker centre.
@@ -93,6 +118,8 @@ def detect_dowel(frame, config):
                 or bx + bw - 1 >= width - 1 - margin
                 or by + bh - 1 >= height - 1 - margin):
             return TrackingResult(False, 'crop boundary', None, colour.mask)
+    if config.marker_mode == 'patch':
+        return _detect_patch(colour, config)
     candidates = []
     for contour in colour.contours:
         sides = cv2.minAreaRect(contour)[1]
@@ -125,3 +152,34 @@ def detect_dowel(frame, config):
     direction, centre, near, far = candidates[0]
     return TrackingResult(True, 'ok', math.degrees(math.atan2(*direction)), colour.mask,
                           tuple(centre), (tuple(near), tuple(far)))
+
+
+def _detect_patch(colour, config):
+    x, y, _, _ = config.roi
+    candidates = []
+    rejected = 'no marker'
+    for contour in colour.contours:
+        moments = cv2.moments(contour)
+        if moments['m00'] <= 0:
+            continue
+        centre = (moments['m10'] / moments['m00'] + x,
+                  moments['m01'] / moments['m00'] + y)
+        dx, dy = centre[0] - config.pivot[0], centre[1] - config.pivot[1]
+        radius = math.hypot(dx, dy)
+        area = float(cv2.contourArea(contour))
+        if radius < config.min_patch_distance:
+            rejected = 'patch too close to pivot'
+            continue
+        if config.patch_radius is not None and abs(radius / config.patch_radius - 1) > config.patch_radius_tolerance:
+            rejected = 'patch radius changed'
+            continue
+        if config.patch_area is not None and abs(area / config.patch_area - 1) > config.patch_area_tolerance:
+            rejected = 'patch area changed'
+            continue
+        candidates.append((centre, area, math.degrees(math.atan2(dx, dy))))
+    if not candidates:
+        return TrackingResult(False, rejected, None, colour.mask)
+    if len(candidates) > 1:
+        return TrackingResult(False, 'ambiguous', None, colour.mask)
+    centre, area, angle = candidates[0]
+    return TrackingResult(True, 'ok', angle, colour.mask, centre, (config.pivot, centre), area)

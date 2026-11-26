@@ -88,6 +88,8 @@ def render_observation(frame, result, setup, row, message=''):
                   (round((x + w - 1) * scale), round((y + h - 1) * scale)), colour, 2)
     px, py = setup['tracking']['pivot']
     cv2.circle(view, (round(px * scale), round(py * scale)), 5, (255, 255, 255), -1)
+    if result.centre is not None:
+        cv2.circle(view, tuple(round(v * scale) for v in result.centre), 5, (0, 255, 0), -1)
     if result.line is not None:
         a, b = result.line
         cv2.line(view, tuple(round(v * scale) for v in a), tuple(round(v * scale) for v in b),
