@@ -26,6 +26,9 @@ class FakeUI:
     def createTrackbar(self, name, window, value, maximum, callback):
         self.sliders[name] = value
 
+    def setTrackbarPos(self, name, window, value):
+        self.sliders[name] = value
+
     def getTrackbarPos(self, name, window):
         return self.sliders[name]
 
@@ -134,6 +137,67 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(camera.controls[0]['ExposureTime'], 1000)
         self.assertTrue(camera.controls[1]['AeEnable'])
         self.assertTrue(camera.controls[1]['AwbEnable'])
+
+    def test_lock_preserves_auto_values_despite_slider_rounding(self):
+        camera = FakeCamera()
+        original = camera.capture_request
+        def capture():
+            request = original()
+            read_metadata = request.get_metadata
+            request.get_metadata = lambda: dict(read_metadata(), ExposureTime=8155, AnalogueGain=1.48)
+            return request
+        camera.capture_request = capture
+        ui = FakeUI([ord('l'), -1, ord('s'), ord('q')])
+        ticks = iter(i * 0.5 for i in range(100))
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            path = Path(folder) / 'settings.json'
+            run_colour_test(camera, path, Path(folder), ui=ui, clock=lambda: next(ticks))
+            import json
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved['camera_controls']['ExposureTime'], 8155)
+            self.assertEqual(saved['camera_controls']['AnalogueGain'], 1.48)
+        self.assertEqual(len(camera.controls), 1)  # No unsolicited switch to rounded 1.5x.
+        self.assertEqual(camera.controls[0]['ExposureTime'], 8155)
+        self.assertEqual(camera.controls[0]['AnalogueGain'], 1.48)
+        self.assertEqual(ui.sliders['Exposure us'], 8155)
+        self.assertEqual(ui.sliders['Gain x10'], 15)
+
+    def test_save_waits_after_manual_change_and_preserves_unmoved_gain(self):
+        camera = FakeCamera()
+        camera.actual = {'ExposureTime': 8155, 'AnalogueGain': 1.48, 'ColourGains': (1.2, 1.4)}
+        original_capture = camera.capture_request
+        def capture():
+            request = original_capture()
+            metadata = request.get_metadata()
+            request.get_metadata = lambda: dict(metadata, **camera.actual)
+            return request
+        def set_controls(controls):
+            camera.controls.append(controls)
+            camera.actual.update({k: v for k, v in controls.items() if k in camera.actual})
+        camera.capture_request = capture
+        camera.set_controls = set_controls
+        def change_exposure():
+            ui.sliders['Exposure us'] = 4000
+            return -1
+        ui = FakeUI([ord('l'), -1, ord('s'), *([-1] * 10), ord('s'), ord('q')])
+        original_key = ui.waitKey
+        reads = [0]
+        def wait_key(delay):
+            reads[0] += 1
+            key = original_key(delay)
+            return change_exposure() if reads[0] == 2 else key
+        ui.waitKey = wait_key
+        ticks = iter(i * .05 for i in range(300))
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output):
+            path = Path(folder) / 'settings.json'
+            run_colour_test(camera, path, Path(folder), ui=ui, clock=lambda: next(ticks))
+            import json
+            saved = json.loads(path.read_text())
+        self.assertIn('settling', output.getvalue())
+        self.assertEqual(saved['camera_controls']['ExposureTime'], 4000)
+        self.assertEqual(saved['camera_controls']['AnalogueGain'], 1.48)
+        self.assertNotIn('AnalogueGain', camera.controls[1])
 
     def test_capture_failure_stops_camera_and_closes_windows(self):
         camera = FakeCamera()

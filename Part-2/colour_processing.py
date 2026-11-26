@@ -10,7 +10,7 @@ import tempfile
 import cv2
 import numpy as np
 
-from camera_config import FRAME_SIZE, SENSOR_MODE, TARGET_FPS
+from camera_config import FRAME_SIZE, SENSOR_MODE, TARGET_FPS, camera_controls_from_metadata
 
 
 @dataclass(frozen=True)
@@ -90,12 +90,17 @@ def _json_default(value):
 
 
 def save_settings(path, settings, metadata=None, locked=False):
-    """Save HSV tuning plus diagnostic capture metadata. Only HSV tuning reloads."""
+    """Save HSV tuning plus diagnostic capture metadata. Colour test reloads tuning; setup can reuse locked camera controls."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = dict(version=1, **asdict(settings), controls_locked=locked,
                    camera={'main_size': FRAME_SIZE, 'sensor': SENSOR_MODE, 'target_fps': TARGET_FPS},
                    capture_metadata=metadata or {})
+    try:
+        payload['camera_controls'] = camera_controls_from_metadata(metadata)
+    except ValueError:
+        # Diagnostic snapshots can have incomplete metadata; don't invent controls.
+        payload['camera_controls'] = None
     # Atomic replacement avoids leaving a truncated tuning file on interruption.
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, suffix='.tmp', delete=False) as handle:
         temporary = Path(handle.name)
@@ -117,6 +122,18 @@ def load_settings(path):
         raise ValueError('Unsupported colour settings file.')
     return ColourSettings(**{key: payload[key] for key in ('lower', 'upper', 'min_area', 'cleanup')
                              if key in payload})
+
+
+def load_saved_controls(path):
+    """Reuse actual saved-frame controls, whether saved during auto or manual mode."""
+    payload = json.loads(Path(path).read_text())
+    if not isinstance(payload, dict):
+        return None
+    source = payload.get('camera_controls') or payload.get('capture_metadata')
+    try:
+        return camera_controls_from_metadata(source)
+    except ValueError:
+        return None
 
 
 def save_snapshot(folder, frame, result, settings, metadata, locked=False):

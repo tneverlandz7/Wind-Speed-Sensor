@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from colour_processing import ColourSettings, analyse_colour, load_settings, save_settings, save_snapshot
+from colour_processing import ColourSettings, analyse_colour, load_settings, save_settings, save_snapshot, load_saved_controls
 
 
 class ColourTests(unittest.TestCase):
@@ -69,6 +69,24 @@ class ColourTests(unittest.TestCase):
             path.write_text('{"lower": [200, 0, 0], "upper": [179, 255, 255]}')
             with self.assertRaises(ValueError):
                 load_settings(path)
+
+    def test_setup_reuses_complete_saved_frame_controls_in_locked_or_auto_mode(self):
+        metadata = {'ExposureTime': 8155, 'AnalogueGain': 1.48, 'ColourGains': (1.2, 1.4)}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.json'
+            save_settings(path, self.settings, metadata, locked=True)
+            controls = load_saved_controls(path)
+            self.assertEqual(controls['ExposureTime'], 8155)
+            self.assertEqual(controls['AnalogueGain'], 1.48)
+            save_settings(path, self.settings, metadata, locked=False)
+            self.assertEqual(load_saved_controls(path)['ExposureTime'], 8155)
+            # Older locked tuning files only carried capture_metadata.
+            import json
+            payload = json.loads(path.read_text())
+            payload['controls_locked'] = True
+            payload.pop('camera_controls', None)
+            path.write_text(json.dumps(payload))
+            self.assertEqual(load_saved_controls(path)['ExposureTime'], 8155)
 
     def test_failed_snapshot_does_not_leave_partial_output(self):
         real_write = cv2.imwrite

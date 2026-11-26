@@ -1,6 +1,6 @@
 """Live marker-colour tuning. Run on the Pi desktop: python colour_test.py.
 
-q: quit, s: save HSV tuning, p: snapshot, l: manual exposure/lock WB, a: auto.
+q: quit, s: save HSV tuning, p: snapshot, l: freeze current automatic controls, a: auto.
 No video is recorded. Defaults start at yellow; use the HSV sliders for your tape.
 """
 
@@ -11,7 +11,7 @@ import time
 import cv2
 import numpy as np
 
-from camera_config import FRAME_DURATION_US, capture_frame, configure_camera
+from camera_config import FRAME_DURATION_US, capture_frame, configure_camera, lock_current_controls
 from colour_processing import (ColourSettings, analyse_colour, load_settings,
                                overlay_candidates, save_settings, save_snapshot)
 
@@ -92,6 +92,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
     settings = load_settings(settings_path) if settings_path.exists() else ColourSettings()
     locked = False
     last_manual = None
+    controls_settle_until = 0
     started = False
     total_skipped = 0
     try:
@@ -102,7 +103,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
         next_display = 0
         performance = 'Waiting for first performance report'
         print('Wait for exposure/white balance to settle, then tune HSV. H low > high wraps red.')
-        print('q quit | s save tuning | p snapshot | l manual exposure + lock WB | a auto')
+        print('q quit | s save tuning | p snapshot | l freeze current exposure/gain/WB | a auto')
         while True:
             frame, metadata = capture_frame(camera)
             now = clock()
@@ -111,8 +112,14 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                 settings, exposure, gain = _read_controls(ui)
                 manual = (exposure, gain)
                 if locked and manual != last_manual:
-                    camera.set_controls({'ExposureTime': exposure, 'AnalogueGain': gain})
+                    updates = {}
+                    if exposure != last_manual[0]:
+                        updates['ExposureTime'] = exposure
+                    if gain != last_manual[1]:
+                        updates['AnalogueGain'] = gain
+                    camera.set_controls(updates)
                     last_manual = manual
+                    controls_settle_until = now + 1
             before = clock()
             result = analyse_colour(frame, settings)
             stats.add(metadata, result.status, clock() - before)
@@ -140,14 +147,20 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
             if ui.getWindowProperty(CONTROLS, cv2.WND_PROP_VISIBLE) == 0:
                 break
             if key == ord('l'):
-                if 'ColourGains' not in metadata:
-                    print('White-balance gains unavailable; wait and try l again.')
+                try:
+                    controls = lock_current_controls(camera, metadata)
+                except ValueError as error:
+                    print(error)
                     continue
-                camera.set_controls({'AeEnable': False, 'AwbEnable': False,
-                                     'ExposureTime': exposure, 'AnalogueGain': gain,
-                                     'ColourGains': metadata['ColourGains']})
-                locked, last_manual = True, (exposure, gain)
-                print('Locked white balance; exposure/gain now follow their sliders. Retune HSV if needed.')
+                # Align sliders to the frozen settings. Gain has only 0.1x resolution;
+                # remember its displayed value so rounding does not change the camera.
+                ui.setTrackbarPos('Exposure us', CONTROLS, controls['ExposureTime'])
+                ui.setTrackbarPos('Gain x10', CONTROLS,
+                                  min(160, max(10, round(controls['AnalogueGain'] * 10))))
+                _, displayed_exposure, displayed_gain = _read_controls(ui)
+                locked, last_manual = True, (displayed_exposure, displayed_gain)
+                controls_settle_until = now + 1
+                print('Frozen current exposure, gain and white balance. Moving sliders now makes manual changes.')
             elif key == ord('a'):
                 camera.set_controls({'AeEnable': True, 'AwbEnable': True})
                 locked = False
@@ -155,6 +168,9 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
             elif key in (ord('s'), ord('p')):
                 try:
                     if key == ord('s'):
+                        if locked and now < controls_settle_until:
+                            print('Camera controls are settling; wait one second and press s again.')
+                            continue
                         save_settings(settings_path, settings, metadata, locked)
                         print(f'Saved tuning: {settings_path}')
                     else:

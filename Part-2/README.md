@@ -185,15 +185,16 @@ Click the preview window before pressing a key.
 
 | Key | Action |
 | --- | --- |
-| **s** | Save HSV thresholds, minimum area and cleanup for the next run |
+| **s** | Save HSV thresholds, minimum area, cleanup and actual frame camera controls for sensor setup |
 | **p** | Save the current original image, mask, overlay and settings as diagnostic files |
-| **l** (lowercase L) | Disable automatic exposure, apply the exposure/gain sliders and freeze current white balance |
+| **l** (lowercase L) | Freeze the current exposure, gain and white balance from the latest captured frame; align exposure/gain sliders to those values |
 | **a** | Restore automatic exposure, gain and white balance |
 | **q** | Quit and release the camera |
 
 **Saving is not required for changes to take effect.** HSV, area and cleanup
-changes apply live. Exposure and gain sliders apply only after **l**, then update
-live while locked. In automatic mode, the camera chooses exposure and gain instead.
+changes apply live. Pressing **l** freezes the current camera values; it does not
+apply trial slider defaults. Moving exposure/gain sliders after locking makes
+manual changes. In automatic mode, the camera chooses exposure and gain instead.
 
 Press **Ctrl+C** in the terminal to stop at any time. Closing a window also stops
 the test on OpenCV backends that support window-visibility queries; use Ctrl+C
@@ -209,17 +210,26 @@ coloured strip on the dowel. Start with the tunnel off.
 The colour test starts in **AUTO** mode. The camera adjusts exposure (light-gathering
 time), gain (signal amplification) and white balance (colour correction).
 
-1. Wait a few seconds for the automatic settings to settle.
-2. Set **Exposure us** and **Gain x10**, then press **l**.
-3. Check the actual exposure and gain displayed in the preview. Adjust the sliders
-   while locked until the image is bright enough and the moving marker is sharp.
-4. Tune HSV only after those conditions are stable. Retune if lighting or camera
-   controls change. Press **a** if you want to return to automatic adjustments.
+1. Wait a few seconds for the automatic picture to settle.
+2. Press **l** to freeze the actual exposure, gain and white balance from the latest
+   captured frame. The program does not replace them with 1000 us and 1× defaults.
+3. Check the picture and actual exposure/gain displayed in the preview. If the
+   marker blurs during movement, you can deliberately shorten exposure using its
+   slider after locking, and improve lighting or adjust gain as needed.
+4. Tune HSV once the picture is stable, then press **s** while locked. Wait at
+   least one second after locking or moving camera-control sliders; saving is
+   temporarily blocked while controls settle. This saves
+   the colour tuning and camera controls together for `sensor_setup.py`.
+5. Press **a** to return to automatic adjustments if needed, wait for settling,
+   then **l** to freeze the new values. Save again if you want setup to reuse them.
 
-The exposure slider initially reads **1000 us (1 ms)** and gain **10 (1×)**. These
-are trial values, not established settings for your tunnel. Short exposure needs
-more light; more gain can make the picture noisier. A 120 fps frame rate alone
-does not guarantee a sharp moving marker.
+Exposure/gain sliders initially show 1000 us and 10 (1×) as placeholders while
+AUTO is active. They have no effect in AUTO. On **l**, their positions update to
+match the frozen camera values. The gain slider has 0.1× steps, so its position
+can be approximate; rounding alone does not change the frozen camera gain.
+The preview metadata shows the actual value. Moving one camera-control slider
+changes only that parameter; the other exact frozen setting is preserved. Short exposure needs more light;
+more gain can add noise. A 120 fps frame rate alone does not ensure a sharp marker.
 
 ### Adjust the sliders
 
@@ -234,8 +244,8 @@ Aim for one continuous white marker in the mask, with the background black.
 | **V high** | Maximum brightness. Usually leave at **255**. |
 | **Min area** | Minimum contour area in full-resolution pixels squared. Raise just enough to ignore small blobs. It filters candidate outlines, not pixels in the mask. Zero is treated as 1. |
 | **Cleanup** | **1** applies a 3 × 3 opening to remove specks. Leave at **0** if it erases or breaks the thin marker. |
-| **Exposure us** | Manual exposure in microseconds, active after **l**. Shorter values reduce motion blur but darken the image. |
-| **Gain x10** | Manual gain, active after **l**. 10 means 1×, 20 means 2×. Positions below 10 are treated as 1×. |
+| **Exposure us** | Updated from the current exposure on **l**. Moving it while locked manually changes exposure; shorter values reduce blur but darken the image. |
+| **Gain x10** | Updated from the current gain on **l**. Moving it while locked manually changes gain: 10 means 1×, 20 means 2×. Positions below 10 are treated as 1×. |
 
 Approximate hue starting ranges:
 
@@ -275,10 +285,16 @@ or calculate its angle.
 Press **s** to save to `Part-2/colour_settings.json`. It reloads HSV thresholds,
 minimum area and cleanup on the next launch.
 
-The saved file also includes camera metadata and lock state for reference.
-**It does not automatically restore exposure, gain or white balance.** Each run
-starts in automatic mode; establish the picture and press **l** again.
-The exposure and gain sliders start at their trial values on each launch.
+The saved file includes actual exposure, analogue gain and white-balance gains
+from the captured frame. **`sensor_setup.py` reuses those camera controls**, so you
+do not need to enter manual values or establish the picture a second time. Older
+files with complete `capture_metadata` are supported, including files saved in AUTO.
+Setup applies the saved values as fixed controls even if they came from AUTO.
+
+`colour_test.py` itself still starts in AUTO when relaunched; press **l** to freeze
+its current values before tuning for repeatable lighting. If the saved file lacks
+usable camera metadata, setup starts in AUTO and asks you to press **l** once the
+picture settles. It never substitutes trial manual defaults.
 
 Press **p** to create a new folder under `Part-2/colour_snapshots/` containing:
 
@@ -340,10 +356,17 @@ which the guided setup requires.
 python sensor_setup.py
 ```
 
-The program asks whether to enable cropping and for manual exposure/gain values.
-It starts a live view with automatic white balance. Let it settle, press **l** to
-apply manual exposure/gain and freeze white balance, then wait at least a second
-and press **Enter** when the image is sharp and properly lit.
+The program asks whether to enable cropping. It loads exposure, gain and white
+balance from the frame metadata in `colour_settings.json`, whether saved in AUTO
+or locked mode. There are **no manual exposure/gain prompts**. The terminal tells
+you whether saved controls were restored. Wait at least a second, check the picture, then press
+**Enter** in the preview to continue to crop/pivot selection.
+
+If saved camera controls are unavailable, setup starts in AUTO. Let the image
+settle and press **l** to freeze its current automatic exposure, gain and white
+balance. Wait at least a second and press **Enter**. To re-establish the picture
+even when saved controls were restored, press **a**, wait for settling, then **l**.
+Changing camera conditions may require retuning HSV and recalibration.
 
 If cropping is enabled, drag a rectangle containing the **pivot and the marker's
 whole expected movement**, with margin, then press **Enter**. This is a fixed
@@ -358,8 +381,8 @@ when detection is valid, or **q** to cancel. Cancellation preserves earlier setu
 
 The saved `sensor_setup.json` includes the crop, pivot, HSV, geometry limits,
 actual applied exposure/gain/white-balance values and camera settings. Calibration
-and normal measurement both load this same setup. Unlike the diagnostic colour
-test, they automatically reapply its fixed camera controls.
+and normal measurement both load this same setup and automatically reapply its
+fixed camera controls.
 
 The fitted line points from the pivot towards the strip: 0° is downward and a
 positive angle points to the right. Raw orientation becomes deflection only after

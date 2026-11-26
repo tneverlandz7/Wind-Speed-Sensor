@@ -1,30 +1,27 @@
 """Guided ROI/pivot and fixed-camera setup. Run on Pi desktop: python sensor_setup.py."""
 
 from dataclasses import asdict
-import math
 import time
 
 import cv2
 
-from camera_config import FRAME_SIZE, capture_frame, configure_camera
-from colour_processing import load_settings
+from camera_config import capture_frame, configure_camera, lock_current_controls
+from colour_processing import load_settings, load_saved_controls
 from sensor_config import ROOT, SETUP_PATH, make_setup, save_setup, tracking_config
 from sensor_runtime import render_observation
 from dowel_tracking import detect_dowel
 
 
-def ask_number(prompt, default, low, high, integer=False):
-    while True:
-        text = input(f'{prompt} [{default}]: ').strip()
-        try:
-            value = float(text) if text else float(default)
-            if not math.isfinite(value) or not low <= value <= high:
-                raise ValueError
-            if integer and value != int(value):
-                raise ValueError
-            return int(value) if integer else value
-        except ValueError:
-            print(f'Enter a finite {"integer" if integer else "number"} between {low} and {high}.')
+def begin_setup_preview(camera, tuning_path):
+    """Start with actual saved-frame controls, or automatic controls pending l."""
+    saved = load_saved_controls(tuning_path)
+    configure_camera(camera)
+    if saved is not None:
+        camera.set_controls(dict(saved, AeEnable=False, AwbEnable=False))
+    else:
+        camera.set_controls({'AeEnable': True, 'AwbEnable': True})
+    camera.start()
+    return saved
 
 
 def choose_roi(frame, enabled=True):
@@ -85,26 +82,34 @@ def main():
     print('SETUP: steady tunnel lighting, continuous colour strip on rigid dowel.')
     print('Crop is FIXED: it must include the pivot and the marker through its WHOLE swing.')
     crop_enabled = input('Enable cropping to speed processing? [Y/n]: ').strip().lower() != 'n'
-    exposure = ask_number('Manual exposure (microseconds)', 1000, 1, 8333, integer=True)
-    gain = ask_number('Manual analogue gain (1 means 1x)', 1, 1, 16)
     from picamera2 import Picamera2
     with Picamera2() as camera:
-        configure_camera(camera)
-        camera.start()
         try:
-            window = 'Setup - wait for auto WB, l locks, Enter selects ROI, q cancels'
-            locked_at = None
-            print('Move through the full swing to check framing. Press l after white balance settles.')
+            saved_controls = begin_setup_preview(camera, tuning_path)
+            window = 'Setup - a auto, l freezes current controls, Enter selects ROI, q cancels'
+            locked_at = time.monotonic() if saved_controls is not None else None
+            if saved_controls is not None:
+                print(f'Reusing saved frame controls from colour tuning: {saved_controls}')
+                print('Wait one second, then Enter selects crop. a returns to auto if retuning is needed.')
+            else:
+                print('No usable saved camera controls. Let automatic settings settle, then press l to freeze them.')
+            print('Move through the full swing to check framing.')
             while True:
                 frame, metadata = capture_frame(camera)
                 cv2.imshow(window, cv2.resize(frame, (666, 495)))
                 key = cv2.waitKey(25) & 0xFF
-                if key == ord('l') and 'ColourGains' in metadata:
-                    camera.set_controls({'AeEnable': False, 'AwbEnable': False,
-                                         'ExposureTime': exposure, 'AnalogueGain': gain,
-                                         'ColourGains': metadata['ColourGains']})
+                if key == ord('a'):
+                    camera.set_controls({'AeEnable': True, 'AwbEnable': True})
+                    locked_at = None
+                    print('Automatic controls enabled. Let the image settle, then press l.')
+                if key == ord('l'):
+                    try:
+                        lock_current_controls(camera, metadata)
+                    except ValueError as error:
+                        print(error)
+                        continue
                     locked_at = time.monotonic()
-                    print('Controls locked. Wait one second; press Enter when the picture is sharp.')
+                    print('Current automatic settings frozen. Wait one second, then press Enter.')
                 if key in (10, 13) and locked_at is not None and time.monotonic() - locked_at >= 1:
                     controls = {key: metadata[key] for key in ('ExposureTime', 'AnalogueGain', 'ColourGains')}
                     break
