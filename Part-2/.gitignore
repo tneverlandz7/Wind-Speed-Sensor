@@ -4,3 +4,8 @@ colour_snapshots/
 
 # Local planning documents and drafts.
 /docs/
+
+# Local final-sensor setup, calibration and measured runs.
+sensor_setup.json
+calibration.json
+sensor_runs/
