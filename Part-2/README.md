@@ -97,16 +97,19 @@ visible inside the environment.
 
 Activate it **every time you open a new terminal**:
 
+DO THIS THO!!!!
 ```bash
 source ~/comp0219/bin/activate
 ```
 
 Check that all three libraries import:
 
+(I dont think we need to do this)
 ```bash
 python -c "from picamera2 import Picamera2; import cv2, numpy; print('Imports OK:', cv2.__version__, numpy.__version__)"
 ```
 
+(DONTTTT)
 When finished with the environment, leave it with `deactivate`.
 
 ## 4. Run the basic camera test
