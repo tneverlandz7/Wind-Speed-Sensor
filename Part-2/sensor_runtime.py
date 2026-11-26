@@ -83,6 +83,20 @@ def render_observation(frame, result, setup, row, message=''):
     scale = width / frame.shape[1]
     view = cv2.resize(frame, (width, round(frame.shape[0] * scale)), interpolation=cv2.INTER_AREA)
     x, y, w, h = setup['tracking']['roi']
+    # Display the same crop mask used by detection, including matches rejected
+    # by later geometry checks. Work at preview size and never change raw frames.
+    left = min(view.shape[1] - 1, round(x * scale))
+    top = min(view.shape[0] - 1, round(y * scale))
+    right = min(view.shape[1], max(left + 1, round((x + w) * scale)))
+    bottom = min(view.shape[0], max(top + 1, round((y + h) * scale)))
+    region = view[top:bottom, left:right]
+    mask = cv2.resize(result.mask, (region.shape[1], region.shape[0]),
+                      interpolation=cv2.INTER_NEAREST)
+    selected = mask != 0
+    magenta = np.array((255, 0, 255), dtype=np.float32)
+    region[selected] = (region[selected] * 0.55 + magenta * 0.45).astype(np.uint8)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(region, contours, -1, (255, 0, 255), 1)
     colour = (0, 0, 255) if result.status == 'crop boundary' else (255, 160, 40)
     cv2.rectangle(view, (round(x * scale), round(y * scale)),
                   (round((x + w - 1) * scale), round((y + h - 1) * scale)), colour, 2)
@@ -94,7 +108,7 @@ def render_observation(frame, result, setup, row, message=''):
         a, b = result.line
         cv2.line(view, tuple(round(v * scale) for v in a), tuple(round(v * scale) for v in b),
                  (0, 255, 0), 2)
-    heading = np.zeros((84, width, 3), np.uint8)
+    heading = np.zeros((110, width, 3), np.uint8)
     crop = 'CROPPING ON' if setup['crop_enabled'] else 'CROPPING OFF - full frame'
     raw = row.get('raw_angle_deg')
     if row['angle_deg'] is None and raw is not None:
@@ -104,7 +118,9 @@ def render_observation(frame, result, setup, row, message=''):
         angle_text = f'Deflection {angle}'
     speed = '--' if row['wind_speed_m_s'] is None else f"{row['wind_speed_m_s']:.2f} m/s"
     for n, text in enumerate((f'{crop} | ROI x={x} y={y} w={w} h={h}',
-                               f"{row['status']} | {angle_text} | Speed {speed}", message)):
+                               f"{row['status']} | {angle_text} | Speed {speed}",
+                               'Magenta: colour matches | Green: accepted marker | Blue/red: crop boundary',
+                               message)):
         cv2.putText(heading, text[:125], (8, 22 + n * 26), cv2.FONT_HERSHEY_SIMPLEX,
                     0.5, (255, 255, 255), 1, cv2.LINE_AA)
     return np.vstack((heading, view))

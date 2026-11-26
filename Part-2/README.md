@@ -423,6 +423,20 @@ with length/aspect/line checks. New `sensor_setup.py` profiles explicitly use
 `marker_mode='patch'`. Do not hand-edit a fingerprinted profile to switch modes;
 rerun setup and calibration instead.
 
+### Colour highlights in the final previews
+
+Setup, calibration capture and live measurement tint matching HSV pixels
+**magenta** and outline their colour regions. This includes colour matches that
+later fail the tracker geometry checks, so you can see potential yellow even
+when the status is `no marker` or `ambiguous`. The overlay shows matches inside
+the selected ROI; pixels outside it are not analysed. It uses the same mask as
+detection, including optional cleanup.
+
+**Green** marks an accepted patch centre and its pivot-to-patch line. **Blue**
+shows the fixed ROI, changing to **red** on a crop-boundary warning. A magenta
+highlight alone does not mean the patch is accepted. Highlights are drawn only
+in the preview; raw images, angles and logged measurements are unaffected.
+
 ### C. Collect and build a calibration
 
 ```bash
