@@ -2,10 +2,12 @@
 
 import csv
 import math
+import sys
 from pathlib import Path
 
 import cv2
 
+from calibration_preview import CalibrationPreview
 from calibration_model import build_model, load_model, save_model, validation_report, write_plot
 from sensor_config import ROOT, SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, write_json
 from sensor_runtime import SensorSession, collect_batch, new_run_folder, start_camera
@@ -53,10 +55,11 @@ def export_calibration(folder, current_path, setup, points, model):
     return report
 
 
-def ask_reference():
+def ask_reference(ask=None):
+    ask = input if ask is None else ask
     while True:
         try:
-            speed = float(input('Measured reference wind speed (m/s): ').strip())
+            speed = float(ask('Measured reference wind speed (m/s): ').strip())
             if not math.isfinite(speed) or speed < 0:
                 raise ValueError
             return speed
@@ -64,13 +67,15 @@ def ask_reference():
             print('Enter a finite, nonnegative speed from the reference instrument.')
 
 
-def record_point(session, folder, baseline, reference, direction, role):
+def record_point(session, folder, baseline, reference, direction, role, ask=None):
+    ask = input if ask is None else ask
     batch_folder = new_run_folder(folder, 'batch')
     write_json(batch_folder / 'reference.json', {'reference_speed_m_s': reference,
                'direction': direction, 'role': role, 'baseline_angle': baseline,
                'setup_id': session.setup['setup_id']})
     print('Recording 5 seconds. q or Ctrl+C cancels this batch and preserves its raw file.')
-    summary = collect_batch(session, batch_folder / 'readings.csv', baseline=baseline)
+    preview_options = {'keep_preview_open': True} if getattr(ask, 'keeps_preview_open', False) is True else {}
+    summary = collect_batch(session, batch_folder / 'readings.csv', baseline=baseline, **preview_options)
     summary['raw_file'] = str((batch_folder / 'readings.csv').relative_to(folder))
     mean, std = summary['mean_angle_deg'], summary['std_angle_deg']
     print(f"Valid {summary['valid_count']}/{summary['sample_count']} "
@@ -80,7 +85,7 @@ def record_point(session, folder, baseline, reference, direction, role):
     if not summary['quality_ok']:
         print('Rejected: need at least 30 valid readings, >=90% valid and std <=1 deg; batch must finish.')
     else:
-        accepted = input('Accept this batch? [y/N]: ').strip().lower() == 'y'
+        accepted = ask('Accept this batch? [y/N]: ').strip().lower() == 'y'
     write_json(batch_folder / 'decision.json', dict(summary, accepted=accepted))
     if accepted:
         return point_from_batch(summary, reference, direction, role)
@@ -88,15 +93,16 @@ def record_point(session, folder, baseline, reference, direction, role):
     return None
 
 
-def prompt_point(session, folder, baseline, role):
-    direction = input('Sweep direction up/down/other [other]: ').strip().lower() or 'other'
+def prompt_point(session, folder, baseline, role, ask=None):
+    ask = input if ask is None else ask
+    direction = ask('Sweep direction up/down/other [other]: ').strip().lower() or 'other'
     if direction not in ('up', 'down', 'other'):
         print('Direction must be up, down or other.')
         return None
-    input('Set the desired tunnel condition, wait for settling, then press Enter: ')
-    reference = ask_reference()
-    input('Keep that condition unchanged. Press Enter to record its measured reference: ')
-    return record_point(session, folder, baseline, reference, direction, role)
+    ask('Set the desired tunnel condition, wait for settling, then press Enter: ')
+    reference = ask_reference(ask)
+    ask('Keep that condition unchanged. Press Enter to record its measured reference: ')
+    return record_point(session, folder, baseline, reference, direction, role, ask=ask)
 
 
 def print_report(report):
@@ -108,7 +114,9 @@ def print_report(report):
         print('No usable held-out validation yet. The fitted curve is not an accuracy test.')
 
 
-def main():
+def main(preview=True):
+    if preview and not sys.stdin.isatty():
+        raise ValueError('Live calibration requires an interactive Pi desktop terminal, not piped input.')
     setup = load_setup()
     print(f"Setup {setup['setup_id'][:12]} | Cropping {'ON' if setup['crop_enabled'] else 'OFF'} "
           f"ROI={setup['tracking']['roi']}")
@@ -130,16 +138,21 @@ def main():
         try:
             start_camera(camera, setup)
             session = SensorSession(camera, setup)
+            ask = CalibrationPreview(session, baseline) if preview else input
+            if preview:
+                print('Live camera remains visible. Type answers in the TERMINAL; q in video exits while waiting.')
             if mode == 'n':
                 while baseline is None:
-                    response = input('Turn tunnel OFF, let dowel settle. Type ZERO to record baseline, q to leave: ').strip()
+                    response = ask('Turn tunnel OFF, let dowel settle. Type ZERO to record baseline, q to leave: ').strip()
                     if response.lower() == 'q':
                         return
                     if response != 'ZERO':
                         continue
-                    point = record_point(session, folder, None, 0.0, 'other', 'calibration')
+                    point = record_point(session, folder, None, 0.0, 'other', 'calibration', ask=ask)
                     if point is not None:
                         baseline = point['mean_angle_deg']
+                        if preview:
+                            ask.baseline = baseline
                         point['raw_baseline_angle_deg'] = baseline
                         point['mean_angle_deg'] = 0.0
                         points.append(point)
@@ -147,7 +160,7 @@ def main():
                         print(f'Baseline saved for this calibration: {baseline:+.3f} degrees.')
             while True:
                 print('\na = add calibration point | v = add held-out validation point | b = build/export | q = finish')
-                command = input('Choose: ').strip().lower()
+                command = ask('Choose: ').strip().lower()
                 if command == 'q':
                     if points and model is None:
                         print('Raw points saved, but no new model exported. Any earlier calibration.json remains unchanged.')
@@ -175,7 +188,7 @@ def main():
                     print('Build/export a calibration first, then collect independent validation batches.')
                     continue
                 role = 'calibration' if command == 'a' else 'validation'
-                point = prompt_point(session, folder, baseline, role)
+                point = prompt_point(session, folder, baseline, role, ask=ask)
                 if point is None:
                     continue
                 points.append(point)

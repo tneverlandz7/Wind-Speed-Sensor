@@ -38,6 +38,7 @@ class SensorSession:
         self.camera = camera
         self.setup = setup
         self.config = tracking_config(setup)
+        self.report_performance = True
         self.begin_segment()
 
     def begin_segment(self):
@@ -72,7 +73,8 @@ class SensorSession:
         if now - self.stats.started >= 1:
             received = self.camera.frames
             self.last_report = self.stats.report(now, received)
-            print(self.last_report)
+            if self.report_performance:
+                print(self.last_report)
             self.stats = FrameStats(now, received, last_timestamp=self.stats.last_timestamp)
         return row, frame, result
 
@@ -151,7 +153,7 @@ def new_run_folder(root, prefix):
     return Path(tempfile.mkdtemp(prefix=prefix + '_' + stamp, dir=root))
 
 
-def collect_batch(session, path, baseline=None, duration=5.0, preview=True):
+def collect_batch(session, path, baseline=None, duration=5.0, preview=True, keep_preview_open=False):
     """Record a fixed-duration batch. q/Ctrl+C returns a rejected, preserved partial batch."""
     session.begin_segment()
     rows = []
@@ -185,7 +187,7 @@ def collect_batch(session, path, baseline=None, duration=5.0, preview=True):
     except KeyboardInterrupt:
         aborted = True
     finally:
-        if preview:
+        if preview and not keep_preview_open:
             cv2.destroyAllWindows()
     summary = summarise_observations(rows)
     summary.update(aborted=aborted, quality_ok=summary['quality_ok'] and not aborted,

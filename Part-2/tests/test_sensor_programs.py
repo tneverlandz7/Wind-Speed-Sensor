@@ -71,7 +71,7 @@ class ProgramTests(unittest.TestCase):
             if prompt.startswith('Measured reference'):
                 return str(state['speed'])
             return ''
-        def record(session, folder, baseline, reference, direction, role):
+        def record(session, folder, baseline, reference, direction, role, **kwargs):
             return reference
         with patch('builtins.input', side_effect=operator):
             with patch('calibrate.record_point', side_effect=record):
@@ -121,7 +121,7 @@ class ProgramTests(unittest.TestCase):
                      patch('calibrate.MODEL_PATH', root / 'current.json'), \
                      patch('calibrate.collect_batch', side_effect=hardware_batch), \
                      patch('builtins.input', side_effect=answers):
-                    calibrate.main()
+                    calibrate.main(preview=False)
             model = load_model(root / 'current.json', setup['setup_id'])
             self.assertEqual(model.baseline_angle, 5)
             self.assertEqual(model.predict(15), 3)

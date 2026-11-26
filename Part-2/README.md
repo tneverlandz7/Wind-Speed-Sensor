@@ -23,7 +23,8 @@ program does not silently use a partial marker.
 | [colour_processing.py](colour_processing.py) | Colour masking, candidate filtering and saved settings/images |
 | [sensor_setup.py](sensor_setup.py) | Guided crop/pivot selection, camera controls and tracking preview |
 | [dowel_tracking.py](dowel_tracking.py) | Shared cropped patch-centre tracking and signed-angle detection; optional legacy strip mode |
-| [calibrate.py](calibrate.py) | Guided reference-speed collection, fitting and separate validation |
+| [calibrate.py](calibrate.py) | Guided reference-speed collection, fitting and separate validation with live camera preview |
+| [calibration_preview.py](calibration_preview.py) | Keeps video and overlays responsive while waiting for terminal answers |
 | [calibration_model.py](calibration_model.py) | Signed monotonic interpolation, model files and validation reports |
 | [wind_sensor.py](wind_sensor.py) | Live calibrated speed, crop warnings and CSV logging |
 | [sensor_config.py](sensor_config.py) | Validated setup and compatibility fingerprint |
@@ -443,7 +444,29 @@ in the preview; raw images, angles and logged measurements are unaffected.
 python calibrate.py
 ```
 
-Choose **n** for a new calibration:
+Choose **n** for a new calibration. After the initial new/validate choice and
+camera startup, the live camera stays visible while you enter terminal answers,
+wait for settling, record batches and decide whether to accept them. It shows:
+
+- **Magenta** colour matches, including potential patches rejected by geometry.
+- **Green** accepted patch centre and pivot-to-patch line.
+- **Blue** ROI boundary, changing to **red** for crop-boundary rejection.
+- Raw orientation before zeroing, then baseline-relative deflection and status.
+
+Type menu choices, reference speeds and confirmations in the **terminal**, then
+press **Enter**. The preview updates around 10 fps while waiting; those idle frames
+are not recorded as calibration samples. Only the requested five-second batches
+enter the raw recordings and point summaries. Use an interactive Pi desktop
+terminal so the video window can open; piping an answer file into live calibration
+is not supported.
+
+During recording, **q** in the video cancels that batch. While waiting at a terminal
+prompt, **q** in the video (or closing the window on supported backends) exits the
+calibration program. **Ctrl+C** in the terminal cancels a batch during recording,
+or exits while waiting. Earlier raw files are retained. The window stays open
+between completed batches.
+
+Calibration steps:
 
 1. Turn the tunnel **off**, let the dowel settle, and type **ZERO**. The program
    records five seconds of no-wind raw angles. Review the statistics and type
