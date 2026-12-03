@@ -69,7 +69,7 @@ class FakeCamera:
         class Request:
             def make_array(self, stream):
                 image = np.zeros((100, 180, 3), np.uint8)
-                image[10:85, 30:40] = (0, 255, 255)
+                image[10:85, 30:40] = (0, 255, 0)
                 return image
 
             def get_metadata(self):
@@ -92,7 +92,7 @@ class LiveTests(unittest.TestCase):
 
     def test_preview_preserves_top_and_bottom_marker_pixels(self):
         image = np.zeros((100, 180, 3), np.uint8)
-        image[:, 20:30] = (0, 255, 255)
+        image[:, 20:30] = (0, 255, 0)
         result = analyse_colour(image, ColourSettings())
         preview = build_preview(image, result, 'status', panel_width=180)
         # 32-row heading and footer are OUTSIDE the image, not painted over it.

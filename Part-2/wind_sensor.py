@@ -79,6 +79,9 @@ def run_sensor(camera, setup, model, runs_dir=RUNS_DIR, preview=True):
 def main():
     setup = load_setup(SETUP_PATH)
     model = load_model(MODEL_PATH, setup['setup_id'])
+    if model.metadata and 'sheet' in model.metadata:
+        sheet = model.metadata['sheet']
+        print(f"Calibration sheet: {sheet.get('name')} / {sheet.get('thickness_mm')} mm. Check the mounted sheet matches.")
     print('Check camera, pivot, marker, plate and lighting match the calibration setup.')
     print('If geometry or mechanism moved, rerun setup and calibration. This software cannot detect every physical change.')
     from picamera2 import Picamera2

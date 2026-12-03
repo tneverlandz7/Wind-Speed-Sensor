@@ -11,6 +11,40 @@ import cv2
 from sensor_runtime import WINDOW, render_observation
 
 
+class TerminalCommands:
+    """Nonblocking, line-buffered terminal input for continuous main-thread capture."""
+    def __init__(self, stream=None):
+        self.stream = sys.stdin if stream is None else stream
+        self.fd = self.stream.fileno()
+        self.buffer = ''
+        self.decoder = codecs.getincrementaldecoder(self.stream.encoding or 'utf-8')()
+
+    def poll(self):
+        if '\n' not in self.buffer:
+            readable, _, _ = select.select([self.fd], [], [], 0)
+            if not readable:
+                return None
+            chunk = os.read(self.fd, 4096)
+            if not chunk:
+                if self.buffer:
+                    result, self.buffer = self.buffer, ''
+                    return result.rstrip('\r')
+                raise EOFError('Terminal input closed.')
+            self.buffer += self.decoder.decode(chunk)
+        if '\n' in self.buffer:
+            result, self.buffer = self.buffer.split('\n', 1)
+            return result.rstrip('\r')
+        return None
+
+    def ask(self, prompt):
+        print(prompt, end='', flush=True)
+        while True:
+            answer = self.poll()
+            if answer is not None:
+                return answer
+            select.select([self.fd], [], [], .05)
+
+
 class CalibrationPreview:
     keeps_preview_open = True
 

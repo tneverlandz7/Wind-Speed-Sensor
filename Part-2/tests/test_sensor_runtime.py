@@ -30,10 +30,10 @@ class Camera:
         class Request:
             def make_array(self, stream):
                 image = np.zeros((990, 1332, 3), np.uint8)
-                cv2.line(image, (150, 60), (150, 250), (0, 255, 255), 10)
+                cv2.line(image, (150, 60), (150, 250), (0, 255, 0), 10)
                 return image
             def get_metadata(self):
-                return {'SensorTimestamp': parent.frames * 8333000, 'FrameDuration': 8333}
+                return {'SensorTimestamp': parent.frames * 8333000, 'FrameDuration': 8333, 'ExposureTime': 1000}
             def release(self):
                 parent.released += 1
         return Request()

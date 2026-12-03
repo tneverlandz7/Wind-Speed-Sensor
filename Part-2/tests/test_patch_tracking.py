@@ -13,12 +13,22 @@ from sensor_setup import build_tracking_setup
 
 
 class PatchTests(unittest.TestCase):
+    def test_default_tracking_uses_green_without_retuning_and_rejects_yellow(self):
+        config = self.config()
+        for colour, valid in (((0, 255, 0), True), ((0, 255, 255), False)):
+            image = np.zeros((400, 400, 3), np.uint8)
+            cv2.rectangle(image, (185, 265), (215, 295), colour, -1)
+            result = detect_dowel(image, config)
+            self.assertEqual(result.valid, valid, result.status)
+            if valid:
+                self.assertAlmostEqual(result.angle_deg, 0)
+
     def image(self, angle=0, radius=110, size=30):
         image = np.zeros((400, 400, 3), np.uint8)
         pivot = np.array([200, 170])
         direction = np.array([np.sin(np.deg2rad(angle)), np.cos(np.deg2rad(angle))])
         centre = np.rint(pivot + radius * direction).astype(int)
-        cv2.rectangle(image, tuple(centre - size // 2), tuple(centre + size // 2), (0, 255, 255), -1)
+        cv2.rectangle(image, tuple(centre - size // 2), tuple(centre + size // 2), (0, 255, 0), -1)
         return image
 
     def config(self, **changes):
@@ -41,7 +51,7 @@ class PatchTests(unittest.TestCase):
 
     def test_two_patches_are_ambiguous_and_clipping_stays_invalid(self):
         image = self.image()
-        cv2.rectangle(image, (260, 240), (290, 270), (0, 255, 255), -1)
+        cv2.rectangle(image, (260, 240), (290, 270), (0, 255, 0), -1)
         self.assertEqual(detect_dowel(image, self.config()).status, 'ambiguous')
         self.assertEqual(detect_dowel(self.image(radius=195), self.config()).status, 'crop boundary')
 

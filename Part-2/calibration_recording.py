@@ -1,0 +1,167 @@
+"""Continuous raw-angle recording and explicit steady measurement windows."""
+import csv
+import hashlib
+import json
+import re
+import time
+import uuid
+
+import cv2
+
+from calibration_preview import TerminalCommands
+from calibration_timing import FrameEpochClock, finite_number, pi_identity
+from sensor_config import load_setup, write_json
+from sensor_runtime import CSV_FIELDS, WINDOW, SensorSession, new_run_folder, render_observation
+
+
+def sheet_identity(sheet):
+    if not isinstance(sheet, dict) or not isinstance(sheet.get('name'), str) or not sheet['name'].strip():
+        raise ValueError('Supply a sheet name and dimensions.')
+    for key in ('width_mm', 'height_mm', 'thickness_mm'):
+        if finite_number(sheet.get(key), key) <= 0:
+            raise ValueError(f'Sheet {key} must be positive.')
+    encoded = json.dumps(sheet, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+class WindowRecorder:
+    def __init__(self, stream):
+        self.stream = stream
+        self.rows = []
+        self.active = None
+        self._save()
+
+    def _save(self):
+        self.stream.seek(0)
+        writer = csv.DictWriter(self.stream, fieldnames=('name', 'role', 'start_epoch', 'end_epoch'))
+        writer.writeheader()
+        writer.writerows(self.rows)
+        self.stream.truncate()
+        self.stream.flush()
+
+    def begin(self, role, name, epoch_s):
+        epoch = finite_number(epoch_s, 'Window time')
+        if self.active is not None:
+            raise ValueError('End the active window before beginning another.')
+        if role not in ('zero', 'cal', 'val'):
+            raise ValueError('Use begin zero|cal|val NAME.')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', name) or any(r['name'] == name for r in self.rows):
+            raise ValueError('Window names must be unique, up to 80 letters/numbers/dots/dashes/underscores.')
+        if (role == 'zero') != (not self.rows):
+            raise ValueError('Record exactly one zero window first, before cal/val windows.')
+        if self.rows and epoch < self.rows[-1]['end_epoch']:
+            raise ValueError('Window clock moved backward.')
+        self.active = dict(name=name, role=role, start_epoch=epoch, end_epoch='')
+        self.rows.append(self.active)
+        self._save()
+
+    def end(self, epoch_s):
+        epoch = finite_number(epoch_s, 'Window time')
+        if self.active is None:
+            raise ValueError('No active window to end.')
+        if epoch <= self.active['start_epoch']:
+            raise ValueError('Window end must be after its start.')
+        self.active['end_epoch'] = epoch
+        self.active = None
+        self._save()
+
+    def stop(self):
+        self._save()  # An unfinished window deliberately retains a blank end.
+
+
+def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
+                  command_source=None, epoch_clock=None, identity=None):
+    sheet_id = sheet_identity(sheet_profile)
+    epoch_clock = FrameEpochClock() if epoch_clock is None else epoch_clock
+    identity = pi_identity() if identity is None else identity
+    if not identity.get('boot_id'):
+        raise ValueError('Recording requires the Pi boot identity.')
+    if command_source is None:
+        command_source = TerminalCommands().poll
+    folder = new_run_folder(runs_dir, 'calibration_capture')
+    write_json(folder / 'setup.json', setup)
+    # Validate the exact saved snapshot before recording.
+    load_setup(folder / 'setup.json')
+    metadata = dict(schema_version=1, run_id=uuid.uuid4().hex, state='recording',
+                    setup_id=setup['setup_id'], sheet=dict(sheet_profile), sheet_id=sheet_id,
+                    pi_boot_id=identity['boot_id'], pi_hostname=identity.get('hostname', ''),
+                    timing_method='First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch',
+                    clock_anchor=epoch_clock.anchor,
+                    started_epoch_s=epoch_clock.anchor['epoch_ns'] / 1e9, sample_count=0)
+    write_json(folder / 'run.json', metadata)
+    session = SensorSession(camera, setup, epoch_clock=epoch_clock)
+    session.report_performance = False
+    display_at = check_at = 0.0
+    windows = None
+    print(f'Continuous camera recording: {folder}')
+    print('Terminal commands: begin zero NAME | begin cal NAME | begin val NAME | end | stop')
+    print('Let the sheet settle BEFORE begin. Hold each window about 10 s, then end. No speeds to type.')
+    print('Recording transitions too; only marked windows will be used. q in video stops with partial data retained.')
+    try:
+        with (folder / 'readings.csv').open('x', newline='') as raw, \
+             (folder / 'windows.csv').open('x+', newline='') as markers:
+            writer = csv.DictWriter(raw, fieldnames=CSV_FIELDS)
+            writer.writeheader()
+            windows = WindowRecorder(markers)
+            while True:
+                row, frame, result = session.read()
+                writer.writerow(row)
+                metadata['sample_count'] += 1
+                metadata['last_frame_epoch_s'] = row['frame_epoch_s']
+                metadata.setdefault('first_frame_epoch_s', row['frame_epoch_s'])
+                metadata['started_epoch_s'] = min(metadata['started_epoch_s'], row['frame_epoch_s'])
+                if metadata['sample_count'] % 60 == 0:
+                    raw.flush()
+                now = time.monotonic()
+                if now >= check_at:
+                    epoch_clock.sample_anchor()
+                    check_at = now + 1
+                command = command_source()
+                if command is not None:
+                    fields = command.strip().split()
+                    try:
+                        if len(fields) == 3 and fields[0] == 'begin':
+                            windows.begin(fields[1], fields[2], row['frame_epoch_s'])
+                            print(f'Window {fields[2]} started; hold steady, then type end.')
+                        elif fields == ['end']:
+                            name = windows.active['name'] if windows.active else ''
+                            windows.end(row['frame_epoch_s'])
+                            print(f'Window {name} saved. Recording continues.')
+                        elif fields == ['stop']:
+                            if windows.active:
+                                print('Unfinished window retained with no end; it will be excluded.')
+                            windows.stop()
+                            break
+                        elif fields:
+                            print('Use begin zero|cal|val NAME, end, or stop.')
+                    except ValueError as error:
+                        print(error)
+                if preview and now >= display_at:
+                    display_at = now + .1
+                    if windows.active:
+                        elapsed = row['frame_epoch_s'] - windows.active['start_epoch']
+                        message = f"Recording {windows.active['role']} / {windows.active['name']} | {elapsed:.1f} s | terminal: end"
+                    else:
+                        message = 'Continuous recording | no active window | terminal: begin zero/cal/val NAME'
+                    cv2.imshow(WINDOW, render_observation(frame, result, setup, row, message))
+                    if cv2.waitKey(1) & 0xFF == ord('q') or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) == 0:
+                        raise KeyboardInterrupt
+            metadata['state'] = 'complete'
+    except (KeyboardInterrupt, EOFError):
+        metadata['state'] = 'interrupted'
+        print('Recording interrupted; completed windows and partial raw data retained.')
+    except Exception as error:
+        metadata.update(state='failed', error=str(error))
+        raise
+    finally:
+        try:
+            final_anchor = epoch_clock.sample_anchor()
+            metadata['ended_epoch_s'] = final_anchor['epoch_ns'] / 1e9
+            metadata['final_clock_anchor'] = final_anchor
+        except ValueError as error:
+            metadata.update(state='failed', error=str(error))
+        write_json(folder / 'run.json', metadata)
+        if preview:
+            cv2.destroyAllWindows()
+    print(f"Retained {metadata['sample_count']} readings ({metadata['state']}). Next: copy the reference CSV to the Pi, then run calibrate_from_csv.py.")
+    return folder

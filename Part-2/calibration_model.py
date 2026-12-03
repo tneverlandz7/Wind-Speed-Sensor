@@ -39,6 +39,7 @@ class CalibrationModel:
     baseline_angle: float
     angles: tuple[float, ...]
     speeds: tuple[float, ...]
+    metadata: dict | None = None
 
     def predict(self, angle: float | None) -> float | None:
         if not _finite(angle):
@@ -120,7 +121,14 @@ def _model_from_payload(payload: dict, setup_id: str) -> CalibrationModel:
         raise ValueError('Calibration speeds must be strictly monotonic')
     if not ((angles[0] == 0 and speeds[0] == 0) or (angles[-1] == 0 and speeds[-1] == 0)):
         raise ValueError('Calibration must have an endpoint at zero deflection and zero speed')
-    return CalibrationModel(saved_setup, float(baseline), tuple(map(float, angles)), tuple(map(float, speeds)))
+    metadata = {key: payload[key] for key in ('sheet', 'sheet_id', 'source_run_id') if key in payload}
+    if 'sheet' in metadata and not isinstance(metadata['sheet'], dict):
+        raise ValueError('Calibration sheet metadata must be an object.')
+    for key in ('sheet_id', 'source_run_id'):
+        if key in metadata and (not isinstance(metadata[key], str) or not metadata[key].strip()):
+            raise ValueError(f'Calibration {key} must be a nonempty string.')
+    return CalibrationModel(saved_setup, float(baseline), tuple(map(float, angles)), tuple(map(float, speeds)),
+                            metadata or None)
 
 
 def save_model(path, model: CalibrationModel) -> None:
@@ -128,7 +136,15 @@ def save_model(path, model: CalibrationModel) -> None:
     payload = dict(schema_version=SCHEMA_VERSION, setup_id=model.setup_id,
                    baseline_angle=model.baseline_angle,
                    angles=list(model.angles), speeds=list(model.speeds))
-    _model_from_payload(payload, model.setup_id)
+    if model.metadata:
+        payload.update({key: model.metadata[key] for key in ('sheet', 'sheet_id', 'source_run_id')
+                        if key in model.metadata})
+    save_model_payload(path, payload, model.setup_id)
+
+
+def save_model_payload(path, payload: dict, setup_id: str) -> None:
+    """Validate and durably replace a model while preserving optional provenance."""
+    _model_from_payload(payload, setup_id)
     destination = Path(path)
     temporary = None
     try:

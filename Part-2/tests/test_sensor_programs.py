@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from calibrate import point_from_batch, export_calibration, archive_calibration, prompt_point
+from calibrate import point_from_batch, export_calibration, archive_calibration
 from wind_sensor import run_sensor, apply_model
 from calibration_model import build_model, load_model
 from test_sensor_runtime import Camera, setup_fixture
@@ -60,23 +60,6 @@ class ProgramTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]['role'], 'validation')
 
-    def test_operator_sets_condition_before_reference_is_read(self):
-        state = {'speed': 0}
-        def operator(prompt):
-            if prompt.startswith('Sweep direction'):
-                return 'up'
-            if prompt.startswith('Set the desired'):
-                state['speed'] = 3
-                return ''
-            if prompt.startswith('Measured reference'):
-                return str(state['speed'])
-            return ''
-        def record(session, folder, baseline, reference, direction, role, **kwargs):
-            return reference
-        with patch('builtins.input', side_effect=operator):
-            with patch('calibrate.record_point', side_effect=record):
-                self.assertEqual(prompt_point(None, None, 0, 'calibration'), 3)
-
     def test_invalid_and_out_of_range_never_become_zero_speed(self):
         model = build_model([dict(mean_angle_deg=a, reference_speed_m_s=s, std_angle_deg=.1,
                                  valid_fraction=1, direction='up', role='calibration')
@@ -89,8 +72,10 @@ class ProgramTests(unittest.TestCase):
         row = apply_model({'angle_deg': 10, 'detection_valid': True, 'status': 'ok'}, model)
         self.assertEqual(row['wind_speed_m_s'], 2)
 
-    def test_guided_new_calibration_then_held_out_validation(self):
+    def test_calibration_entry_records_without_manually_entered_speeds(self):
         import calibrate
+        import json
+        from calibration_timing import FrameEpochClock
         setup = setup_fixture()
         class GuidedCamera(Camera):
             def __enter__(self):
@@ -100,38 +85,30 @@ class ProgramTests(unittest.TestCase):
             def stop(self):
                 pass
         camera = GuidedCamera()
-        summary_angles = iter([5, 10, 20, 15])
-        def hardware_batch(session, path, baseline=None):
-            # Simulated measured-angle source; real menu, acceptance, model and files.
-            mean = next(summary_angles)
-            path.write_text('sensor_timestamp_ns,raw_angle_deg,angle_deg\n1,5,0\n')
-            return dict(quality_ok=True, aborted=False, mean_angle_deg=mean,
-                        std_angle_deg=.1, valid_fraction=1, sample_count=60,
-                        valid_count=60, skipped_frames=0)
-        answers = ['n', 'ZERO', 'y',
-                   'a', 'up', '', '2', '', 'y',
-                   'a', 'up', '', '4', '', 'y',
-                   'b', 'v', 'other', '', '3', '', 'y', 'q']
+        class Commands:
+            answers = iter(['thin acrylic', '1.5'])
+            def ask(self, prompt):
+                return next(self.answers)
+            def poll(self):
+                return {1: 'begin zero rest', 4: 'end', 6: 'begin cal point',
+                        10: 'end', 12: 'stop'}.get(camera.frames)
+        ticks = lambda: camera.frames * 8333000
+        epoch = FrameEpochClock(wall_clock_ns=lambda: 1_000_000_000_000 + ticks(), boot_clock_ns=ticks)
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder)
             with patch.dict(sys.modules, {'picamera2': types.SimpleNamespace(Picamera2=lambda: camera)}):
                 with patch('calibrate.load_setup', return_value=setup), \
                      patch('calibrate.start_camera'), \
                      patch('calibrate.RUNS_DIR', root / 'runs'), \
-                     patch('calibrate.MODEL_PATH', root / 'current.json'), \
-                     patch('calibrate.collect_batch', side_effect=hardware_batch), \
-                     patch('builtins.input', side_effect=answers):
+                     patch('calibrate.TerminalCommands', return_value=Commands()), \
+                     patch('calibration_recording.FrameEpochClock', return_value=epoch), \
+                     patch('calibration_recording.pi_identity', return_value={'boot_id': 'test-pi'}):
                     calibrate.main(preview=False)
-            model = load_model(root / 'current.json', setup['setup_id'])
-            self.assertEqual(model.baseline_angle, 5)
-            self.assertEqual(model.predict(15), 3)
             run = next((root / 'runs').iterdir())
-            with (run / 'points.csv').open() as handle:
-                rows = list(csv.DictReader(handle))
-            self.assertEqual(len(rows), 4)
-            self.assertEqual(rows[-1]['role'], 'validation')
-            import json
-            self.assertEqual(json.loads((run / 'validation.json').read_text())['count'], 1)
+            self.assertEqual(json.loads((run / 'run.json').read_text())['sheet']['thickness_mm'], 1.5)
+            with (run / 'readings.csv').open() as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 12)
+            self.assertFalse((run / 'calibration.json').exists())
 
     def test_disk_close_failure_does_not_report_successful_save(self):
         setup = setup_fixture()

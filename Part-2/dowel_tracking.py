@@ -6,7 +6,7 @@ from numbers import Real
 import cv2
 import numpy as np
 
-from colour_processing import ColourSettings, analyse_colour
+from colour_processing import DEFAULT_LOWER_HSV, DEFAULT_UPPER_HSV, ColourSettings, analyse_colour
 
 
 @dataclass(frozen=True)
@@ -18,8 +18,8 @@ class TrackingConfig:
     """
     roi: tuple
     pivot: tuple
-    lower: tuple = (20, 100, 100)
-    upper: tuple = (40, 255, 255)
+    lower: tuple = DEFAULT_LOWER_HSV
+    upper: tuple = DEFAULT_UPPER_HSV
     min_area: int = 100
     cleanup: bool = False
     min_length: float = 60

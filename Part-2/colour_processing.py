@@ -12,12 +12,15 @@ import numpy as np
 
 from camera_config import FRAME_SIZE, SENSOR_MODE, TARGET_FPS, camera_controls_from_metadata
 
+DEFAULT_LOWER_HSV = (35, 100, 100)
+DEFAULT_UPPER_HSV = (85, 255, 255)
+
 
 @dataclass(frozen=True)
 class ColourSettings:
-    # Yellow is only a starting point. Tune for your actual tape and lighting.
-    lower: tuple = (20, 100, 100)
-    upper: tuple = (40, 255, 255)
+    # Green is only a starting point. Tune for your actual tape and lighting.
+    lower: tuple = DEFAULT_LOWER_HSV
+    upper: tuple = DEFAULT_UPPER_HSV
     min_area: int = 100
     cleanup: bool = False
 

@@ -33,16 +33,16 @@ ROI = (400, 50, 500, 650)
 def patch_image(angle, state='ok'):
     image = np.full((990, 1332, 3), 35, np.uint8)
     # Same-colour clutter outside the saved crop must not affect tracking.
-    cv2.rectangle(image, (50, 50), (140, 140), (0, 255, 255), -1)
+    cv2.rectangle(image, (50, 50), (140, 140), (0, 255, 0), -1)
     if state != 'lost':
         radians = np.deg2rad(angle)
         rotation = np.array([[np.cos(radians), np.sin(radians)],
                              [-np.sin(radians), np.cos(radians)]])
         corners = np.array([[-30, 280], [30, 280], [30, 320], [-30, 320]])
         corners = np.rint(corners @ rotation.T + PIVOT).astype(np.int32)
-        cv2.fillConvexPoly(image, corners, (0, 255, 255))
+        cv2.fillConvexPoly(image, corners, (0, 255, 0))
     if state == 'clipped':
-        cv2.rectangle(image, (395, 300), (420, 340), (0, 255, 255), -1)
+        cv2.rectangle(image, (395, 300), (420, 340), (0, 255, 0), -1)
     return image
 
 

@@ -13,6 +13,10 @@ from colour_processing import ColourSettings, analyse_colour, load_settings, sav
 
 
 class ColourTests(unittest.TestCase):
+    def test_default_mask_selects_green_and_rejects_yellow_and_blue(self):
+        image = np.array([[[0, 255, 0], [0, 255, 255], [255, 0, 0]]], dtype=np.uint8)
+        self.assertEqual(analyse_colour(image, ColourSettings()).mask.tolist(), [[255, 0, 0]])
+
     def setUp(self):
         self.settings = ColourSettings(lower=(20, 100, 100), upper=(40, 255, 255), min_area=40)
         self.image = np.zeros((100, 180, 3), np.uint8)

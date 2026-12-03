@@ -1,7 +1,7 @@
 """Live marker-colour tuning. Run on the Pi desktop: python colour_test.py.
 
 q: quit, s: save HSV tuning, p: snapshot, l: freeze current automatic controls, a: auto.
-No video is recorded. Defaults start at yellow; use the HSV sliders for your tape.
+No video is recorded. Defaults start at green; use the HSV sliders for your tape.
 """
 
 from dataclasses import dataclass

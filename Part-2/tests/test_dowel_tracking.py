@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dowel_tracking as tracker
 
 
-def draw_strip(image, pivot, angle, start=20, end=150, width=10, colour=(0, 255, 255)):
+def draw_strip(image, pivot, angle, start=20, end=150, width=10, colour=(0, 255, 0)):
     radians = np.deg2rad(angle)
     direction = np.array([np.sin(radians), np.cos(radians)])
     normal = np.array([direction[1], -direction[0]]) * width / 2
@@ -37,7 +37,7 @@ class DowelTrackingTests(unittest.TestCase):
     def test_roi_mask_excludes_other_pixels_and_returns_full_frame_geometry(self):
         image = np.zeros((400, 500, 3), np.uint8)
         draw_strip(image, (220, 120), 0)
-        cv2.rectangle(image, (0, 0), (100, 399), (0, 255, 255), -1)
+        cv2.rectangle(image, (0, 0), (100, 399), (0, 255, 0), -1)
         before = image.copy()
         result = tracker.detect_dowel(image, tracker.TrackingConfig((180, 100, 120, 220), (220, 120)))
         self.assertTrue(result.valid)
@@ -56,7 +56,7 @@ class DowelTrackingTests(unittest.TestCase):
                 if kind == 'blue':
                     draw_strip(image, (160, 40), 0, colour=(255, 0, 0))
                 elif kind == 'round':
-                    cv2.circle(image, (160, 130), 35, (0, 255, 255), -1)
+                    cv2.circle(image, (160, 130), 35, (0, 255, 0), -1)
                 elif kind == 'short':
                     draw_strip(image, (160, 40), 0, end=60, width=6)
                 result = tracker.detect_dowel(image, tracker.TrackingConfig((0, 0, 320, 300), (160, 40)))
@@ -68,7 +68,7 @@ class DowelTrackingTests(unittest.TestCase):
     def test_unrelated_larger_strip_does_not_replace_a_pivot_consistent_marker(self):
         image = np.zeros((400, 500, 3), np.uint8)
         draw_strip(image, (130, 70), -30)
-        cv2.rectangle(image, (350, 50), (370, 350), (0, 255, 255), -1)
+        cv2.rectangle(image, (350, 50), (370, 350), (0, 255, 0), -1)
         result = tracker.detect_dowel(image, tracker.TrackingConfig((0, 0, 500, 400), (130, 70)))
         self.assertTrue(result.valid, result.status)
         self.assertAlmostEqual(result.angle_deg, -30, delta=0.7)
@@ -84,7 +84,7 @@ class DowelTrackingTests(unittest.TestCase):
 
     def test_line_missing_pivot_is_rejected(self):
         image = np.zeros((300, 320, 3), np.uint8)
-        cv2.rectangle(image, (220, 60), (230, 230), (0, 255, 255), -1)
+        cv2.rectangle(image, (220, 60), (230, 230), (0, 255, 0), -1)
         result = tracker.detect_dowel(image, tracker.TrackingConfig((0, 0, 320, 300), (160, 40)))
         self.assertEqual(result.status, 'no marker')
         self.assertIsNone(result.angle_deg)
@@ -92,7 +92,7 @@ class DowelTrackingTests(unittest.TestCase):
     def test_bent_colour_region_is_rejected_by_line_residual(self):
         image = np.zeros((300, 320, 3), np.uint8)
         cv2.polylines(image, [np.array([[160, 65], [175, 140], [160, 220]])],
-                      False, (0, 255, 255), 8)
+                      False, (0, 255, 0), 8)
         result = tracker.detect_dowel(image, tracker.TrackingConfig(
             (0, 0, 320, 300), (160, 40), max_line_error=4))
         self.assertEqual(result.status, 'no marker')

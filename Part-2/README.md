@@ -1,7 +1,11 @@
 # Part 2 — Camera-based wind-speed sensor
 
 This part of the wind-speed sensor project uses a Raspberry Pi camera to observe
-an acrylic sheet attached to a dowel that rotates around a pivot.
+a black acrylic plate that rotates about a hinge, viewed from the side.
+
+The tracker still uses the historical `dowel_tracking.py` filename. Current setup
+selects the hinge's rotation centre manually; automatic reference-marker setup is
+being designed separately.
 
 The diagnostic programs test capture and marker colour. The final programs track
 its angle, guide you through measured-reference calibration, and estimate wind
@@ -19,12 +23,18 @@ program does not silently use a partial marker.
 | --- | --- |
 | [camera_test.py](camera_test.py) | Basic live preview, camera information and frame-rate checks |
 | [colour_test.py](colour_test.py) | Live original image, adjustable colour mask and candidate overlay |
-| [camera_config.py](camera_config.py) | Camera settings shared by both programs |
+| [camera_config.py](camera_config.py) | Camera settings shared by all camera programs |
 | [colour_processing.py](colour_processing.py) | Colour masking, candidate filtering and saved settings/images |
 | [sensor_setup.py](sensor_setup.py) | Guided crop/pivot selection, camera controls and tracking preview |
 | [dowel_tracking.py](dowel_tracking.py) | Shared cropped patch-centre tracking and signed-angle detection; optional legacy strip mode |
-| [calibrate.py](calibrate.py) | Guided reference-speed collection, fitting and separate validation with live camera preview |
-| [calibration_preview.py](calibration_preview.py) | Keeps video and overlays responsive while waiting for terminal answers |
+| [calibrate.py](calibrate.py) | Continuous raw-angle capture and terminal-marked zero/calibration/validation windows |
+| [calibration_recording.py](calibration_recording.py) | Recording files, sheet identity and measurement-window checks |
+| [check_calibration_clocks.py](check_calibration_clocks.py) | Optional clock diagnostic; not needed for the standard calibration workflow |
+| [calibration_timing.py](calibration_timing.py) | Exposure-to-epoch mapping and direct use of recorded timestamps |
+| [calibrate_from_csv.py](calibrate_from_csv.py) | Offline reference CSV import, fitting, validation and reviewed activation |
+| [reference_calibration.py](reference_calibration.py) | Shared-window averages, input validation and quality checks |
+| [calibration_report.py](calibration_report.py) | Aligned camera/reference timeline SVG |
+| [calibration_preview.py](calibration_preview.py) | Nonblocking terminal commands; existing responsive prompt helper |
 | [calibration_model.py](calibration_model.py) | Signed monotonic interpolation, model files and validation reports |
 | [wind_sensor.py](wind_sensor.py) | Live calibrated speed, crop warnings and CSV logging |
 | [sensor_config.py](sensor_config.py) | Validated setup and compatibility fingerprint |
@@ -96,35 +106,33 @@ Changes made on a laptop must be committed and pushed to GitHub before the Pi
 can download them. `git pull` cannot download changes that exist only locally
 on another computer.
 
-## 3. Create and activate the Python environment
+## 3. Activate the Python environment
 
-Create the course environment **once**. Skip this command if `~/comp0219` already
-exists from the course tutorials (David did this for us!!!!):
+**Our lab Pi already has `~/comp0219`, created by David. Skip environment
+creation on that kit.** Activate the existing environment every time you open a
+new terminal:
 
-SKIP!!!
+```bash
+source ~/comp0219/bin/activate
+cd ~/Wind-Speed-Sensor/Part-2
+```
+
+Keep this environment active while running the colour test, setup, calibration
+and measurement. You do not need to deactivate between programs.
+
+For a new Pi only, create the environment once before activating it:
+
 ```bash
 python3 -m venv ~/comp0219 --system-site-packages
 ```
 
-The `--system-site-packages` option makes the apt-installed camera libraries
-visible inside the environment.
+The `--system-site-packages` option exposes the apt-installed camera libraries.
+If the scripts already run, you can skip the import check below. Use it after a
+fresh installation or to diagnose a missing-library error:
 
-Activate it **every time you open a new terminal**:
-
-DO THIS THO!!!!
-```bash
-source ~/comp0219/bin/activate
-```
-
-Check that all three libraries import:
-
-(I dont think we need to do this)
 ```bash
 python -c "from picamera2 import Picamera2; import cv2, numpy; print('Imports OK:', cv2.__version__, numpy.__version__)"
 ```
-
-(DONTTTT)
-When finished with the environment, leave it with `deactivate`.
 
 ## 4. Run the basic camera test
 
@@ -258,8 +266,14 @@ Approximate hue starting ranges:
 | Red | 170 | 10 |
 
 Start S low and V low around **100**, with their upper bounds at **255**, then
-adjust for the real tape and lighting. The program starts with the yellow range
+adjust for the real tape and lighting. The program starts with the green range (H 35–85)
 unless saved tuning exists.
+
+When changing an existing yellow marker to green, saved tuning still takes
+priority. In `colour_test.py`, start with H low **35**, H high **85**, S/V low
+**100** and S/V high **255**, tune for the actual tape, then press **s**. Rerun
+`sensor_setup.py` using the green patch; existing saved yellow profiles are not
+overwritten automatically. A changed setup requires a compatible calibration.
 
 Hue is circular: H low greater than H high wraps through zero, so the red example
 selects 170–179 and 0–10. Saturation and brightness do not wrap: inverted S or V
@@ -311,7 +325,7 @@ frames. Neither **s** nor **p** records a video.
 Output paths are relative to the script location, regardless of where you launch
 it. Tuning, snapshots, final sensor setup/model/runs and the local `docs/` folder
 are ignored by Git. To return
-to default yellow tuning, stop the program and rename `colour_settings.json`.
+to default green tuning, stop the program and rename `colour_settings.json`.
 
 ## 8. Read the performance output
 
@@ -331,6 +345,23 @@ camera test uses **Captured** for its loop rate and also reports the configured 
 object can satisfy that condition. Preview, snapshots and other programs all add
 work beyond mask processing. The 120 fps target gives about 8.3 ms per frame;
 measure actual capture and processing rates on the Pi.
+
+## Where to enter commands
+
+| Program or stage | Where you enter things |
+| --- | --- |
+| Launching any program | Type `python filename.py` in the **terminal**, then Enter |
+| `colour_test.py` | Move sliders in the controls window; click the **video preview** for **l**, **a**, **s**, **p** or **q**; no Enter after shortcuts |
+| `sensor_setup.py` crop enable prompt | Answer in the **terminal**, then Enter; Enter alone enables cropping |
+| Setup image/crop/pivot stages | Click the relevant **image window**, use mouse selection and press Enter there |
+| Setup verification | Click the **video**, then **s** to save or **q** to cancel |
+| Calibration recorder | Type `begin zero NAME`, `begin cal NAME`, `begin val NAME`, `end` or `stop` in the **Pi terminal**, then Enter |
+| Calibration video | **q** stops recording; an active window remains unfinished and is excluded |
+| Offline CSV fitter | Answer its **Pi terminal** prompts; it does not open the camera or require SSH |
+| Normal measurement | **q** in the video or **Ctrl+C** in the terminal stops measurement |
+
+The video and terminal are separate windows. Keyboard shortcuts go to the focused
+video window; text answers go to the focused terminal.
 
 ## Final program workflow
 
@@ -428,7 +459,7 @@ rerun setup and calibration instead.
 
 Setup, calibration capture and live measurement tint matching HSV pixels
 **magenta** and outline their colour regions. This includes colour matches that
-later fail the tracker geometry checks, so you can see potential yellow even
+later fail the tracker geometry checks, so you can see potential marker-colour matches even
 when the status is `no marker` or `ambiguous`. The overlay shows matches inside
 the selected ROI; pixels outside it are not analysed. It uses the same mask as
 detection, including optional cleanup.
@@ -438,88 +469,220 @@ shows the fixed ROI, changing to **red** on a crop-boundary warning. A magenta
 highlight alone does not mean the patch is accepted. Highlights are drawn only
 in the preview; raw images, angles and logged measurements are unaffected.
 
-### C. Collect and build a calibration
+### C. Record angles and stable measurement windows
 
-```bash
-python calibrate.py
+Calibration now uses the **reference instrument's CSV**, like Part-1. You do not
+type a wind speed or sweep direction. The camera records continuously; you mark
+which intervals were steady, then the offline fitter averages both instruments
+within the **same time intervals**. Different sample rates are supported.
+
+#### Use the recorded timestamps
+
+The camera recording and calibration run on the **Pi**. Record the reference
+sensor's CSV on the laptop, copy that CSV onto the Pi, then run the offline
+calibration there. **No SSH connection or before/after clock-check files are
+required.**
+
+Calibration uses the epoch timestamps already present in both recordings,
+assuming the Pi and reference recorder clocks are sufficiently aligned. It does
+not shift either recording or reset each file's first timestamp to zero. The
+analysis report records this as an assumption, not a measured clock check.
+
+The camera's first-row exposure estimate subtracts each frame's actual
+`ExposureTime` from `SensorTimestamp`, following the [Picamera2 guide, section 6.4.1](https://pip-assets.raspberrypi.com/categories/659-raspberry-pi-high-quality-camera/documents/RP-008156-DS-7-picamera2-manual.pdf#page=39).
+The original sensor timestamp and exposure duration are both retained.
+
+#### Start the two recordings
+
+1. Start saving the reference instrument's CSV on the laptop **before the zero
+   window**, including its real no-wind readings.
+2. On the **Pi desktop**, with the virtual environment active, run:
+
+   ```bash
+   python calibrate.py
+   ```
+
+3. Enter a sheet description such as `thin acrylic`, then its thickness in mm:
+   `1.5` or `3`. The current assembly is recorded as 70 x 60 mm. Use one sheet
+   throughout a run; swapping sheets requires a separate recording and baseline.
+
+The camera remains live and records raw angles continuously. It shows magenta
+colour matches, the accepted green patch centre and pivot-to-patch line, the
+blue/red ROI box and the current window's elapsed duration. Before offline
+calibration, the displayed orientation is raw; the baseline is computed from the
+saved zero window later. Camera access and drawing stay on the main thread.
+
+#### Mark the no-wind window
+
+Turn airflow **off** and let the sheet and reference reading settle. In the
+running program's **Pi terminal**, type:
+
+```text
+begin zero rest
 ```
 
-Choose **n** for a new calibration. After the initial new/validate choice and
-camera startup, the live camera stays visible while you enter terminal answers,
-wait for settling, record batches and decide whether to accept them. It shows:
+Hold that condition for about **10 seconds**, then type:
 
-- **Magenta** colour matches, including potential patches rejected by geometry.
-- **Green** accepted patch centre and pivot-to-patch line.
-- **Blue** ROI boundary, changing to **red** for crop-boundary rejection.
-- Raw orientation before zeroing, then baseline-relative deflection and status.
+```text
+end
+```
 
-Type menu choices, reference speeds and confirmations in the **terminal**, then
-press **Enter**. The preview updates around 10 fps while waiting; those idle frames
-are not recorded as calibration samples. Only the requested five-second batches
-enter the raw recordings and point summaries. Use an interactive Pi desktop
-terminal so the video window can open; piping an answer file into live calibration
-is not supported.
+This is the one baseline window for the run. It does not assume the sheet hangs
+vertically. If this zero measurement is unusable, start a new recording; do not
+change the zero halfway through a run.
 
-During recording, **q** in the video cancels that batch. While waiting at a terminal
-prompt, **q** in the video (or closing the window on supported backends) exits the
-calibration program. **Ctrl+C** in the terminal cancels a batch during recording,
-or exits while waiting. Earlier raw files are retained. The window stays open
-between completed batches.
+#### Mark calibration and validation windows
 
-Calibration steps:
+Set a wind speed and wait for the sheet and reference reading to settle. Type:
 
-1. Turn the tunnel **off**, let the dowel settle, and type **ZERO**. The program
-   records five seconds of no-wind raw angles. Review the statistics and type
-   **y** to accept, or repeat. This sets the baseline; it is never assumed from
-   whatever position the dowel has at normal measurement startup.
-2. Choose **a** to add a calibration point. Label the sweep `up`, `down` or `other`.
-   Set the desired tunnel condition and wait for it to settle. Then enter the
-   speed measured by the reference instrument in **m/s**, keep that condition
-   unchanged and press Enter to record a five-second batch.
-3. Review valid-frame percentage, mean deflection, standard deviation and skips.
-   Accept with **y** or repeat. Rejected and cancelled raw batches are retained.
-4. Collect points spanning the intended range. Repeat speeds while increasing
-   and decreasing airflow to check sticking and hysteresis. Use measured reference
-   speeds rather than treating fan settings as wind-speed readings.
-5. Choose **b** to build/export. At least **three distinct speeds including zero**
-   are required. More points and repeats are recommended to assess the response.
+```text
+begin cal point_1
+```
 
-Each accepted batch needs at least **30 valid readings**, **90% valid detections**
-and angle standard deviation **≤1°**. These initial stability gates are not an
-accuracy claim. A strongly oscillating mechanism may fail them; inspect the raw
-response rather than forcing a calibration through unstable data.
+Hold the setting steady for about 10 seconds, then type `end`. Repeat at several
+speeds across the sheet's intended range, using unique names (`point_2`,
+`point_3`, ...). Names are only labels; even a name such as `speed_3` does **not**
+tell the fitter to assume 3 m/s. The actual mean comes from the reference CSV.
 
-The model uses one **signed, strictly monotonic angle-to-speed branch**, with
-piecewise-linear interpolation. Negative deflections are supported without taking
-absolute values. Repeated measurements at the same speed must agree within the
-larger of 2° and three times their maximum reported angle standard deviation.
-Zero-speed repeats check consistency with the baseline, while the model stays
-anchored at **0° deflection → 0 m/s**. Inconsistent repeats or a nonmonotonic
-response block fitting; investigate the mechanism or measurement before proceeding.
+Also record at least one **separate validation window**, preferably between
+calibration speeds:
 
-Building exports the current `calibration.json` and archives the model, setup,
-summary points, diagnostic plot and validation report under a new
-`sensor_runs/calibration_.../` directory. Adding more fitting points requires
-another explicit **b** to update the model. Until a successful export, any earlier
-operating calibration remains unchanged. Raw batches are preserved even if you quit.
+```text
+begin val check_1
+```
 
-### D. Validate using separate reference runs
+Hold steady for about 10 seconds, then type `end`. Validation windows check
+accuracy and never enter the fit. Repeat some conditions while increasing and
+decreasing speed to check repeatability. Direction labels are derived later from
+measured means for plotting; there is no direction prompt.
 
-After building, choose **v** to add held-out validation batches. Alternatively,
-restart `calibrate.py` and choose **v** at the initial prompt to assess the existing
-model without refitting it or replacing its baseline.
+Between windows, adjust the airflow freely. Those transition frames stay in the
+raw recording but are excluded from fitting. **`end` closes a window, not the
+recorder.** When all measurements are finished, type:
 
-Follow the same settled-condition/reference-reading procedure, using independent
-runs and preferably some speeds between calibration points. Validation batches
-are excluded from fitting. The program reports batch-level RMSE, bias (prediction
-minus reference) and maximum absolute error in m/s, plus rejected validation counts.
-Poor-quality or out-of-range validation batches cannot produce a valid error score.
+```text
+stop
+```
 
-Open `calibration.svg` in the run folder to inspect the measured points and curve.
-Colours distinguish calibration from validation; marker shapes show sweep direction.
-A validation-only run archives the exact model it assessed, not just the setup ID.
-There is no automatic pass/fail accuracy threshold: judge results against the
-required sensor accuracy, and check repeatability and response delay in the tunnel.
+All commands above go in the program's terminal, followed by Enter, not in the
+shell or camera window. **q** in the video or **Ctrl+C** in the terminal stops the
+whole recording and preserves completed windows and partial raw data. An
+unfinished window has a blank end time and is excluded by the importer.
+
+#### Save and transfer the reference CSV
+
+Stop and save the reference recorder on the laptop. Copy its CSV onto the Pi,
+preferably into the camera run folder printed by `calibrate.py`. You can use a
+USB drive or your usual file-transfer method; a network connection is not
+required for calibration.
+
+Each `sensor_runs/calibration_capture_.../` contains:
+
+| File | Contents |
+| --- | --- |
+| `readings.csv` | Continuous raw camera angles, validity, exposure/receipt timestamps and performance |
+| `windows.csv` | Window name, zero/cal/val role, start epoch and end epoch |
+| `setup.json` | Exact camera, HSV, ROI, pivot and patch settings |
+| `run.json` | Sheet description/thickness, identities, clock anchors, row count and completion state |
+
+No reference speed is needed during camera capture. No calibration is built yet,
+and the existing active `calibration.json` stays unchanged.
+
+### D. Import the reference CSV, inspect and activate
+
+On the Pi, run:
+
+```bash
+python calibrate_from_csv.py
+```
+
+This program does not use the camera or open a preview. Answer its terminal
+prompts with:
+
+1. The camera run folder printed by the recorder.
+2. The reference CSV path.
+3. Press Enter for default analysis settings, or supply a settings JSON path.
+
+The reference file must have **`timestamp_epoch` and `value_raw_mps`** columns;
+additional columns are allowed. Use the measured raw speed, not the clipped
+column or the fan setting. For comparison, Part-1's `lab_run03.csv` is our old
+load-cell log; `T4_20261104_155058_giga_vdas.csv` is the reference export example.
+Use a newly recorded reference file for a new camera experiment.
+
+The importer uses the recorded epoch timestamps unchanged and averages each
+stream independently in each marked window. It does not pair row 1 with row 1,
+reset each file's first time to zero, or fit a delay from the sheet's movement.
+It trims 0.5 seconds from both window edges to reduce boundary contamination.
+
+Initial quality limits are:
+
+| Check | Default |
+| --- | --- |
+| Pi wall-clock step relative to boot clock | A step over 0.10 s blocks calibration |
+| Usable window duration | At least 5 s after trimming |
+| Camera samples | At least 30 valid and at least 90% valid detections |
+| Angle standard deviation | At most 1 degree |
+| Reference coverage | At least two distinct timestamps; no internal gap or uncovered edge over 1 s |
+| Reference speed standard deviation | At most the larger of 0.10 m/s and 5% of the mean magnitude |
+| No-wind reference mean | Within +/-0.20 m/s; no silent subtraction of reference bias |
+
+Camera coverage is checked using both received-frame times and **valid-angle**
+times, so a long lost/clipped-marker section cannot hide behind an otherwise
+high valid fraction. Bad nonzero windows are listed as excluded. An unusable
+initial zero prevents fitting. The limits are
+initial lab settings, not an accuracy specification. Optional analysis JSON uses
+the field names in `AnalysisSettings` in `reference_calibration.py`; omitted fields
+keep their defaults. The exact settings are archived with every analysis.
+
+A new `analysis_.../` folder inside the capture folder contains:
+
+- `timeline.svg`: aligned camera deflection and reference speed on separate axes,
+  with the selected windows; rejected windows are red.
+- `windows_summary.csv` and `summary.json`: means, variation, coverage, sample
+  counts and exclusions.
+- `points.csv` / `points.json`: the paired measurements and their roles.
+- `fit_points.json`: calibration-only levels after grouping nearby repeated speeds.
+- `calibration.svg` / `calibration.json`: the fitted curve and candidate model,
+  if fitting succeeds.
+- `validation.json`: held-out RMSE, bias (prediction minus reference), maximum
+  absolute error and unscored validation count.
+- `inputs/`: copies of both raw recordings, setup/run metadata and window markers.
+  `analysis.json` records hashes, model readiness and the assumption that the
+  recorded timestamps are aligned (`verified: false`, offset 0).
+
+Open the SVGs using the Pi file manager/browser before answering the final
+activation prompt. The existing model uses one signed monotonic branch with
+piecewise-linear interpolation. It requires at least three distinct speeds
+including zero, checks inconsistent repeats, and does not extrapolate. A fit
+failure retains timeline and window diagnostics rather than overwriting the
+current calibration.
+
+For CSV fitting, calibration windows whose measured means span at most
+**0.10 m/s** are treated as repeats by default (`repeat_speed_tolerance_m_s`).
+Groups use their full minimum-to-maximum span, so a chain of small differences
+cannot merge distant speeds. Repeats must agree within the larger of 2 degrees
+and three times their largest angle standard deviation. Consistent repeats are
+averaged equally per window, including their measured speeds; they count as one
+distinct level. Validation windows are never grouped into the fit. Review these
+settings against the reference instrument's resolution and your intended speed
+spacing.
+
+At least one usable independent validation window is required to activate. There
+is no automatic accuracy pass/fail threshold: compare the reported errors against
+your project requirement. Type **`yes`** only when you have reviewed the results
+and the mounted sheet matches the displayed sheet. That atomically replaces the
+active `calibration.json`; Enter leaves it unchanged. Altered analysis files or a
+mismatched current setup block activation.
+
+Keep separate capture/analysis folders for the **1.5 mm** and **3 mm** sheets.
+Each has its own baseline and model. There is one active calibration at a time;
+the software cannot identify a physical sheet automatically. Reanalyse the
+matching saved run to review and activate that sheet's model again, provided the
+physical camera/marker setup still matches. Do not combine their points.
+
+Hold steady before, during and after each window. This workflow evaluates
+steady wind-speed calibration; it does not compensate for recorder clock
+differences, reference instrument buffering or the sheet's physical response delay.
 
 ### E. Run the wind-speed sensor
 
@@ -549,8 +712,11 @@ exact setup/model and a streaming `readings.csv`:
 
 | Column | Meaning |
 | --- | --- |
-| `sensor_timestamp_ns` | Camera timestamp for the captured frame |
+| `sensor_timestamp_ns` | Original first-pixel readout timestamp in nanoseconds since Pi boot |
 | `time_s` | Seconds from the first frame of this recording |
+| `frame_epoch_s` | Pi exposure epoch estimate during calibration capture; blank in ordinary measurement without an exposure clock |
+| `host_epoch_s` | Pi wall-clock time when the frame was received; not the exposure time |
+| `exposure_us` | Actual exposure duration from that frame's metadata, used to estimate exposure start |
 | `raw_angle_deg` | Absolute image-plane orientation, blank if detection is invalid |
 | `angle_deg` | Signed deflection relative to the saved no-wind baseline |
 | `wind_speed_m_s` | Interpolated speed, blank if invalid or outside calibration |
@@ -559,12 +725,11 @@ exact setup/model and a streaming `readings.csv`:
 | `skipped_frames` | Estimated skips since the preceding captured frame |
 | `processing_ms` | Time spent in angle detection for this frame |
 
-Batch CSVs use the same columns; speed is blank during calibration and deflection
-is blank while collecting the initial raw baseline. Each calibration batch resets
-its timing so time spent entering references or adjusting the tunnel is not counted
-as missed measurement frames. Logs flush periodically and close on normal exit or
-Ctrl+C. On a disk error, a file can be partial; the program reports that rather
-than promising all attempted rows were saved.
+Continuous calibration CSVs use the same columns; speed and baseline-relative
+deflection are blank until offline fitting. Their `time_s` runs continuously,
+including transitions between windows. Only explicitly marked windows enter the
+calibration. Logs flush periodically and close on normal exit or Ctrl+C. A disk
+error can leave partial data; failed camera recordings cannot be fitted.
 
 ### When to repeat setup or calibration
 
@@ -589,6 +754,11 @@ validated tracking or calibrated wind-speed accuracy.
 | `No module named picamera2`, `cv2` or `numpy` | Install the apt packages, activate the environment and run the import check. The environment must have access to system packages. |
 | Missing `camera_config` or `colour_processing` | Download/update the whole repository, not just the test script. |
 | Preview cannot open | Use a Pi desktop terminal or Pi Connect Screen sharing, not Remote shell. |
+| No overlapping reference samples / missing coverage | Use the reference CSV from the same experiment. Both recordings must cover each marked window and use comparable epoch timestamps. |
+| CSV missing timestamp_epoch/value_raw_mps | Supply the reference instrument export, not our sensor log or window-marker file. |
+| No candidate / cannot activate | Inspect excluded windows and fit error; collect a usable zero, multiple calibration speeds and separate in-range validation. |
+| Calibration asks for an interactive terminal | Launch `python calibrate.py` directly in a Pi desktop terminal, with no piped/redirected answer file. |
+| Red crop box / `crop boundary` | A qualifying colour shape touches the ROI edge, even if it is unrelated background. Reselect a crop with margin around the full patch swing and exclude matching equipment. If the patch is outside the camera image, reposition the camera first. |
 | Exposure/gain sliders do nothing | Press **l**; the camera overrides them in automatic mode. |
 | Empty colour mask | Check hue bounds, lower S/V thresholds and exposure. Ensure S low ≤ S high and V low ≤ V high. |
 | Extra candidates | Check reflections and background colours; refine HSV before filtering by area. |

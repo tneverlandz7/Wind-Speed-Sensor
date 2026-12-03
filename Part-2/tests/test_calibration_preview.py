@@ -41,6 +41,25 @@ class PreviewUI:
 
 
 class CalibrationPreviewTests(unittest.TestCase):
+    def test_recording_commands_poll_without_blocking_or_losing_pasted_lines(self):
+        from calibration_preview import TerminalCommands
+        read_fd, write_fd = os.pipe()
+        try:
+            with os.fdopen(read_fd, 'r') as stream:
+                commands = TerminalCommands(stream)
+                self.assertIsNone(commands.poll())
+                os.write(write_fd, b'begin zero rest\nend\n')
+                self.assertEqual(commands.poll(), 'begin zero rest')
+                self.assertEqual(commands.poll(), 'end')
+                self.assertIsNone(commands.poll())
+                os.close(write_fd)
+                write_fd = None
+                with self.assertRaises(EOFError):
+                    commands.poll()
+        finally:
+            if write_fd is not None:
+                os.close(write_fd)
+
     def session(self):
         camera = PatchCamera()
         setup = build_tracking_setup(ROI, PIVOT, ColourSettings(), camera.controls)

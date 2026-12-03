@@ -10,12 +10,13 @@ import cv2
 import numpy as np
 
 from camera_config import capture_frame, configure_camera
+from calibration_timing import finite_number
 from colour_test import FrameStats
 from dowel_tracking import detect_dowel
 from sensor_config import tracking_config, write_json
 
 WINDOW = 'Wind sensor - ROI crop shown in blue'
-CSV_FIELDS = ('sensor_timestamp_ns', 'time_s', 'raw_angle_deg', 'angle_deg',
+CSV_FIELDS = ('sensor_timestamp_ns', 'time_s', 'frame_epoch_s', 'host_epoch_s', 'exposure_us', 'raw_angle_deg', 'angle_deg',
               'wind_speed_m_s', 'detection_valid', 'status', 'skipped_frames', 'processing_ms')
 
 
@@ -34,10 +35,11 @@ def start_camera(camera, setup):
 
 
 class SensorSession:
-    def __init__(self, camera, setup):
+    def __init__(self, camera, setup, epoch_clock=None):
         self.camera = camera
         self.setup = setup
         self.config = tracking_config(setup)
+        self.epoch_clock = epoch_clock
         self.report_performance = True
         self.begin_segment()
 
@@ -50,6 +52,7 @@ class SensorSession:
 
     def read(self, baseline=None):
         frame, metadata = capture_frame(self.camera)
+        receipt_epoch = time.time()
         before = time.monotonic()
         result = detect_dowel(frame, self.config)
         processing = time.monotonic() - before
@@ -64,7 +67,17 @@ class SensorSession:
         self.total_skipped += missed
         self.stats.add(metadata, 'one candidate' if result.valid else result.status, processing)
         raw = result.angle_deg if result.valid else None
+        exposure_us = metadata.get('ExposureTime')
+        exposure_epoch = None
+        if self.epoch_clock:
+            exposure_us = finite_number(exposure_us, 'Per-frame ExposureTime')
+            if exposure_us <= 0:
+                raise ValueError('Per-frame ExposureTime must be positive for exposure timing.')
+            # Picamera2 guide §6.4.1: SensorTimestamp is first-pixel readout;
+            # subtract this frame's exposure duration for first-row exposure start.
+            exposure_epoch = self.epoch_clock.to_epoch(timestamp - round(exposure_us * 1000))
         row = {'sensor_timestamp_ns': timestamp, 'time_s': (timestamp - self.first_timestamp) / 1e9,
+               'frame_epoch_s': exposure_epoch, 'host_epoch_s': receipt_epoch, 'exposure_us': exposure_us,
                'raw_angle_deg': raw,
                'angle_deg': angular_difference(raw, baseline) if raw is not None and baseline is not None else None,
                'wind_speed_m_s': None, 'detection_valid': result.valid, 'status': result.status,
