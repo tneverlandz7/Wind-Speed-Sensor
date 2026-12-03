@@ -13,6 +13,34 @@ from colour_processing import ColourSettings, analyse_colour, load_settings, sav
 
 
 class ColourTests(unittest.TestCase):
+    def test_small_gap_can_be_closed_without_widening_colour_or_changing_input(self):
+        image = np.zeros((100, 100, 3), np.uint8)
+        image[20:80, 20:80] = (0, 255, 0)
+        image[49:51, 20:80] = 0
+        before = image.copy()
+        self.assertEqual(len(analyse_colour(image, ColourSettings()).contours), 2)
+        result = analyse_colour(image, ColourSettings(close_gap=1))
+        self.assertEqual(result.status, 'one candidate')
+        self.assertTrue(np.all(result.mask[49:51, 20:80] == 255))
+        np.testing.assert_array_equal(image, before)
+
+    def test_gap_closing_does_not_join_distant_objects(self):
+        image = np.zeros((100, 100, 3), np.uint8)
+        image[20:40, 20:80] = (0, 255, 0)
+        image[60:80, 20:80] = (0, 255, 0)
+        self.assertEqual(analyse_colour(image, ColourSettings(close_gap=2)).status, 'multiple candidates')
+
+    def test_gap_setting_roundtrips_and_old_settings_keep_it_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.json'
+            save_settings(path, ColourSettings(close_gap=1))
+            self.assertEqual(load_settings(path).close_gap, 1)
+            path.write_text('{"version": 1, "lower": [35,100,100], "upper": [85,255,255]}')
+            self.assertEqual(load_settings(path).close_gap, 0)
+        for invalid in (-1, 6, 1.5, True):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                ColourSettings(close_gap=invalid)
+
     def test_default_mask_selects_green_and_rejects_yellow_and_blue(self):
         image = np.array([[[0, 255, 0], [0, 255, 255], [255, 0, 0]]], dtype=np.uint8)
         self.assertEqual(analyse_colour(image, ColourSettings()).mask.tolist(), [[255, 0, 0]])

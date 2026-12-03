@@ -21,7 +21,7 @@ CONTROLS = 'Colour controls'
 PREVIEW_FPS = 30
 SLIDERS = [('H low', 179), ('S low', 255), ('V low', 255),
            ('H high', 179), ('S high', 255), ('V high', 255),
-           ('Min area', 100000), ('Cleanup', 1),
+           ('Min area', 100000), ('Cleanup', 1), ('Gap close', 5),
            ('Exposure us', FRAME_DURATION_US), ('Gain x10', 160)]
 
 
@@ -73,7 +73,8 @@ def build_preview(frame, result, status, panel_width=444):
 
 def _create_controls(ui, settings):
     ui.namedWindow(CONTROLS, cv2.WINDOW_NORMAL)
-    initial = (*settings.lower, *settings.upper, settings.min_area, int(settings.cleanup), 1000, 10)
+    initial = (*settings.lower, *settings.upper, settings.min_area, int(settings.cleanup),
+               settings.close_gap, 1000, 10)
     for (name, maximum), value in zip(SLIDERS, initial):
         ui.createTrackbar(name, CONTROLS, value, maximum, lambda value: None)
     ui.namedWindow(PREVIEW, cv2.WINDOW_AUTOSIZE)
@@ -82,9 +83,9 @@ def _create_controls(ui, settings):
 def _read_controls(ui):
     values = [ui.getTrackbarPos(name, CONTROLS) for name, _ in SLIDERS]
     settings = ColourSettings(tuple(values[:3]), tuple(values[3:6]),
-                              max(1, values[6]), bool(values[7]))
+                              max(1, values[6]), bool(values[7]), close_gap=values[8])
     # Zero slider positions are clamped to supported settings for manual operation.
-    return settings, max(1, values[8]), max(1.0, values[9] / 10)
+    return settings, max(1, values[9]), max(1.0, values[10] / 10)
 
 
 def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.monotonic):

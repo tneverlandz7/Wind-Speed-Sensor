@@ -13,6 +13,41 @@ from sensor_setup import build_tracking_setup
 
 
 class PatchTests(unittest.TestCase):
+    def test_gap_closing_is_shared_by_colour_setup_and_measurement(self):
+        import tempfile
+        from colour_processing import load_settings, save_settings
+        from sensor_config import load_setup, save_setup, tracking_config
+        from sensor_runtime import SensorSession
+        from test_sensor_runtime import Camera
+        image = np.zeros((990, 1332, 3), np.uint8)
+        image[:400, :400] = self.image()
+        image[279:281, 185:216] = 0
+        self.assertEqual(detect_dowel(image, self.config()).status, 'ambiguous')
+        controls = {'ExposureTime': 1000, 'AnalogueGain': 1, 'ColourGains': [1, 1]}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            save_settings(root / 'colour.json', ColourSettings(close_gap=1))
+            colour = load_settings(root / 'colour.json')
+            setup = build_tracking_setup((20, 20, 360, 360), (200, 170), colour, controls)
+            result = detect_dowel(image, tracking_config(setup))
+            self.assertTrue(result.valid, result.status)
+            self.assertAlmostEqual(result.centre[1], 280)
+            setup = build_tracking_setup((20, 20, 360, 360), (200, 170), colour, controls, result)
+            save_setup(root / 'setup.json', setup)
+            camera = Camera()
+            capture = camera.capture_request
+            def request():
+                req = capture()
+                req.make_array = lambda stream: image.copy()
+                return req
+            camera.capture_request = request
+            row, _, detected = SensorSession(camera, load_setup(root / 'setup.json')).read(baseline=0)
+            self.assertTrue(detected.valid, detected.status)
+            self.assertAlmostEqual(row['angle_deg'], 0)
+        clipped = image.copy()
+        cv2.rectangle(clipped, (20, 250), (30, 280), (0, 255, 0), -1)
+        self.assertEqual(detect_dowel(clipped, tracking_config(setup)).status, 'crop boundary')
+
     def test_default_tracking_uses_green_without_retuning_and_rejects_yellow(self):
         config = self.config()
         for colour, valid in (((0, 255, 0), True), ((0, 255, 255), False)):

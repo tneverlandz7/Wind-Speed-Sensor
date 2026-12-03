@@ -14,6 +14,20 @@ def fixture_setup():
 
 
 class SetupTests(unittest.TestCase):
+    def test_gap_closing_off_preserves_existing_setup_identity(self):
+        setup = fixture_setup()
+        # Captured from the valid pre-gap-filter setup; adding a disabled option
+        # must not invalidate an existing calibration's fingerprint.
+        self.assertEqual(setup['setup_id'], 'bce85099f126a3573d8dfcdec6b1de5ac147f483672a15a3bb7654c9f927f64e')
+        off = make_setup(dict(setup['tracking'], close_gap=0), setup['controls'])
+        self.assertEqual(off, setup)
+        enabled = make_setup(dict(setup['tracking'], close_gap=1), setup['controls'])
+        self.assertNotEqual(enabled['setup_id'], setup['setup_id'])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'setup.json'
+            save_setup(path, enabled)
+            self.assertEqual(tracking_config(load_setup(path)).close_gap, 1)
+
     def test_roundtrip_preserves_crop_and_identity(self):
         setup = fixture_setup()
         with tempfile.TemporaryDirectory() as folder:

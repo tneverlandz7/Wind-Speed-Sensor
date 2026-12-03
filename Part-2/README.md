@@ -253,6 +253,7 @@ Aim for one continuous white marker in the mask, with the background black.
 | **V high** | Maximum brightness. Usually leave at **255**. |
 | **Min area** | Minimum contour area in full-resolution pixels squared. Raise just enough to ignore small blobs. It filters candidate outlines, not pixels in the mask. Zero is treated as 1. |
 | **Cleanup** | **1** applies a 3 × 3 opening to remove specks. Leave at **0** if it erases or breaks the thin marker. |
+| **Gap close** | **0** disables gap filling. **1** uses a 3 × 3 closing filter; **2** uses 5 × 5, up to **5** for 11 × 11. Use the smallest value that joins a narrow split in one marker. Sizes refer to full-resolution camera pixels, not the reduced preview. |
 | **Exposure us** | Updated from the current exposure on **l**. Moving it while locked manually changes exposure; shorter values reduce blur but darken the image. |
 | **Gain x10** | Updated from the current gain on **l**. Moving it while locked manually changes gain: 10 means 1×, 20 means 2×. Positions below 10 are treated as 1×. |
 
@@ -278,6 +279,22 @@ overwritten automatically. A changed setup requires a compatible calibration.
 Hue is circular: H low greater than H high wraps through zero, so the red example
 selects 170–179 and 0–10. Saturation and brightness do not wrap: inverted S or V
 bounds produce an empty mask and a warning.
+
+### If the clear support's edge splits the marker
+
+A narrow colour-mask gap can make one green marker appear as two candidates.
+Hold the plate where it crosses the clear acrylic edge, leave **Cleanup at 0**,
+then set **Gap close to 1**. If the seam remains, try **2**, increasing only as
+needed. Stop at the smallest setting that produces one continuous white marker
+throughout the swing. Keep unrelated green shapes separate; a large setting can
+join nearby objects too. Larger gaps or optical position distortion still need
+camera/lighting/marker-placement changes.
+
+Gap close runs before Cleanup. Its value is saved with **s** and used by colour
+testing, setup, calibration capture and normal measurement. After changing it,
+rerun `sensor_setup.py` and create a compatible calibration because the detected
+marker shape/centre may change. Existing saved tuning without this field defaults
+to **0**, and existing setup fingerprints stay unchanged while it is disabled.
 
 ### Validate before saving
 

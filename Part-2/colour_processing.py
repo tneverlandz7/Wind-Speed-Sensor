@@ -23,6 +23,7 @@ class ColourSettings:
     upper: tuple = DEFAULT_UPPER_HSV
     min_area: int = 100
     cleanup: bool = False
+    close_gap: int = 0  # Radius in native camera pixels; 0 disables closing.
 
     def __post_init__(self):
         for name in ('lower', 'upper'):
@@ -37,6 +38,8 @@ class ColourSettings:
             raise ValueError('min_area must be an integer from 1 to 100000.')
         if type(self.cleanup) is not bool:
             raise ValueError('cleanup must be true or false.')
+        if type(self.close_gap) is not int or not 0 <= self.close_gap <= 5:
+            raise ValueError('close_gap must be an integer radius from 0 to 5.')
 
 
 @dataclass
@@ -59,6 +62,9 @@ def analyse_colour(frame, settings):
             cv2.inRange(hsv, (low[0], low[1], low[2]), (179, high[1], high[2])),
             cv2.inRange(hsv, (0, low[1], low[2]), (high[0], high[1], high[2])),
         )
+    if settings.close_gap:
+        size = 2 * settings.close_gap + 1
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
     if settings.cleanup:
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -123,7 +129,7 @@ def load_settings(path):
     payload = json.loads(Path(path).read_text())
     if not isinstance(payload, dict) or payload.get('version', 1) != 1:
         raise ValueError('Unsupported colour settings file.')
-    return ColourSettings(**{key: payload[key] for key in ('lower', 'upper', 'min_area', 'cleanup')
+    return ColourSettings(**{key: payload[key] for key in ('lower', 'upper', 'min_area', 'cleanup', 'close_gap')
                              if key in payload})
 
 

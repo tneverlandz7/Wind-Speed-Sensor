@@ -83,6 +83,35 @@ class FakeCamera:
 
 
 class LiveTests(unittest.TestCase):
+    def test_gap_slider_changes_saved_tuning_and_snapshot_mask(self):
+        import cv2
+        camera = FakeCamera()
+        original = camera.capture_request
+        def capture():
+            request = original()
+            make_array = request.make_array
+            def array(stream):
+                image = make_array(stream)
+                image[45, 30:40] = 0
+                return image
+            request.make_array = array
+            return request
+        camera.capture_request = capture
+        ui = FakeUI([-1, ord('s'), ord('p'), ord('q')])
+        original_wait = ui.waitKey
+        def wait(delay):
+            ui.sliders['Gap close'] = 1
+            return original_wait(delay)
+        ui.waitKey = wait
+        ticks = iter(i * .05 for i in range(100))
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(folder)
+            run_colour_test(camera, root / 'settings.json', root / 'snapshots', ui=ui, clock=lambda: next(ticks))
+            self.assertEqual(load_settings(root / 'settings.json').close_gap, 1)
+            snapshot = next((root / 'snapshots').iterdir())
+            self.assertEqual(cv2.imread(str(snapshot / 'mask.png'), 0)[45, 35], 255)
+            np.testing.assert_array_equal(cv2.imread(str(snapshot / 'original.png'))[45, 35], [0, 0, 0])
+
     def test_preview_has_three_panels_and_never_modifies_frame(self):
         image = np.zeros((100, 180, 3), np.uint8)
         result = analyse_colour(image, ColourSettings())

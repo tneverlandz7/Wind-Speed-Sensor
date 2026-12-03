@@ -64,6 +64,10 @@ def make_setup(tracking, controls):
         'crop_enabled': tuple(config.roi) != (0, 0, *FRAME_SIZE),
         'controls': {'ExposureTime': int(exposure), 'AnalogueGain': gain, 'ColourGains': colour},
     }
+    # A disabled new mask option must preserve existing setups/calibrations.
+    # Enabling it changes the mask geometry and therefore changes the setup ID.
+    if config.close_gap == 0:
+        payload['tracking'].pop('close_gap')
     # Canonicalise tuples to JSON lists so in-memory and loaded profiles agree.
     payload = json.loads(json.dumps(payload, allow_nan=False))
     canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False)

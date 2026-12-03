@@ -33,6 +33,7 @@ class TrackingConfig:
     patch_radius_tolerance: float = 0.2
     patch_area_tolerance: float = 0.25
     min_patch_distance: float = 10
+    close_gap: int = 0
 
     def __post_init__(self):
         if (not isinstance(self.roi, (tuple, list)) or len(self.roi) != 4
@@ -67,7 +68,8 @@ class TrackingConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or not 0 < value <= 1:
                 raise ValueError(f'{name} must be between zero (exclusive) and one.')
-        settings = ColourSettings(self.lower, self.upper, self.min_area, self.cleanup)
+        settings = ColourSettings(self.lower, self.upper, self.min_area, self.cleanup,
+                                  close_gap=self.close_gap)
         for name in ('lower', 'upper'):
             object.__setattr__(self, name, getattr(settings, name))
         object.__setattr__(self, 'roi', tuple(self.roi))
@@ -108,7 +110,7 @@ def detect_dowel(frame, config):
         raise ValueError('ROI must fit entirely inside the image.')
     crop = frame[y:y + height, x:x + width]
     colour = analyse_colour(crop, ColourSettings(config.lower, config.upper,
-                                               config.min_area, config.cleanup))
+                                               config.min_area, config.cleanup, close_gap=config.close_gap))
     # Reject clipping before shape gating can discard the actual dowel and
     # leave a different interior colour region as a false positive.
     for contour in colour.contours:
