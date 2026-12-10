@@ -141,7 +141,10 @@ marker colour. Setup then:
    cut off by the crop.
 3. Captures the fully visible green rectangle for two seconds to learn its
    shape. Keep it steady until the capture ends. It requires at least 30 stable
-   frames and a 75% pass rate.
+   frames and a 75% pass rate. The green box shows a colour candidate. The
+   message below the image reports whether the frame passes the template
+   checks. If the batch fails, read the reason in the terminal and press
+   **Enter** to retry the capture or type **q** to cancel.
 4. Asks you to confirm the orange marker is centred on the hinge axis. Review
    the live detector and press **s** to save or **q** to cancel. To record
    optional angle limits, press **g** at each end of the swing, show the marker

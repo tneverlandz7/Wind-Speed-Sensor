@@ -62,8 +62,13 @@ class ReferenceSetupTests(unittest.TestCase):
             preview_frames = [base, base]
             keys = [13, ord('s'), ord('q')]
         frames = iter([base, base, *preview_frames])
+        fail_first_template = not record_sweep
         def stationary_batch(camera, observe, title, duration=5.0):
+            nonlocal fail_first_template
             sample, _ = observe(base)
+            if fail_first_template and title.startswith('Hold green'):
+                fail_first_template = False
+                return [sample] * 29
             return [sample] * 30
         controls = {'ExposureTime': 1000, 'AnalogueGain': 1., 'ColourGains': (1.2, 1.4)}
         with tempfile.TemporaryDirectory() as folder:
@@ -78,7 +83,8 @@ class ReferenceSetupTests(unittest.TestCase):
                   patch('sensor_setup.capture_stable_angles', side_effect=stationary_batch),
                   patch('sensor_setup.cv2.imshow') as show, patch('sensor_setup.cv2.destroyAllWindows'),
                   patch('sensor_setup.cv2.waitKey', side_effect=keys),
-                  patch('builtins.input', side_effect=['n', '', 'yes'])):
+                  patch('builtins.input', side_effect=(['n', '', 'yes'] if record_sweep
+                                                      else ['n', '', '', 'yes']))):
                 main()
             framing = show.call_args_list[0].args[1]
             self.assertGreater(framing[248, 407, 0], 100)  # Magenta tint inside the green patch.
@@ -206,6 +212,36 @@ class ReferenceSetupTests(unittest.TestCase):
         with patch('sensor_setup.capture_stable_angles', side_effect=batch):
             template = capture_template(None, profiles, 'green', roi, refs)
         self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
+
+    def test_template_ignores_specks_below_the_preview_min_area(self):
+        profiles = MarkerProfiles()
+        roi = (0, 0, 260, 220)
+        frame = self.scene()
+        frame[50:71, 135:176] = (0, 255, 0)
+        frame[120:127, 212:219] = (0, 255, 0)
+        refs, _ = _fixed_centres(frame, profiles, roi)
+
+        def batch(camera, observe, title, duration):
+            sample, _ = observe(frame)
+            return [sample] * 30
+
+        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+            template = capture_template(None, profiles, 'green', roi, refs)
+        self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
+
+    def test_template_failure_explains_why_a_visible_candidate_was_rejected(self):
+        profiles = MarkerProfiles()
+        roi = (0, 0, 260, 220)
+        frame = self.scene()
+        cv2.circle(frame, (155, 60), 12, (0, 255, 0), -1)
+        refs, _ = _fixed_centres(frame, profiles, roi)
+
+        def batch(camera, observe, title, duration):
+            return [observe(frame)[0] for _ in range(30)]
+
+        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+            with self.assertRaisesRegex(ValueError, r'0/30.*fully exposed rectangular marker'):
+                capture_template(None, profiles, 'green', roi, refs)
 
     def test_green_template_use_the_short_alignment_threshold(self):
         profiles = MarkerProfiles()

@@ -1,5 +1,6 @@
 """Guided ROI/pivot and fixed-camera setup. Run on Pi desktop: python sensor_setup.py."""
 
+from collections import Counter
 import math
 import time
 
@@ -25,6 +26,15 @@ MARKER_MIN_VALID_FRACTION = 0.75
 FIXED_ROLES = ('yellow', 'red')
 
 
+class TemplateCaptureError(ValueError):
+    """The stationary marker capture can be repeated without losing alignment."""
+
+
+def _candidate_contours(mask, min_area):
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return [contour for contour in contours if cv2.contourArea(contour) >= min_area]
+
+
 def _setup_masks(frame, settings, roles, roi):
     x, y, w, h = roi
     region = frame[y:y+h, x:x+w]
@@ -43,13 +53,11 @@ def _render_setup_preview(frame, masks, settings, roi):
         region |= raw
     highlight_colour_matches(view, (raw_matches,))
     for role, (_, processed) in masks.items():
-        contours, _ = cv2.findContours(processed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for contour in contours:
-            if cv2.contourArea(contour) >= settings[role].min_area:
-                bx, by, bw, bh = cv2.boundingRect(contour)
-                top_left = (round((x + bx) * scale_x), round((y + by) * scale_y))
-                bottom_right = (round((x + bx + bw) * scale_x), round((y + by + bh) * scale_y))
-                cv2.rectangle(view, top_left, bottom_right, MARKER_COLOURS_BGR[role], 2)
+        for contour in _candidate_contours(processed, settings[role].min_area):
+            bx, by, bw, bh = cv2.boundingRect(contour)
+            top_left = (round((x + bx) * scale_x), round((y + by) * scale_y))
+            bottom_right = (round((x + bx + bw) * scale_x), round((y + by + bh) * scale_y))
+            cv2.rectangle(view, top_left, bottom_right, MARKER_COLOURS_BGR[role], 2)
     return view
 
 
@@ -133,30 +141,48 @@ def capture_stable_angles(camera, observe, title, duration=5.0):
 def capture_template(camera, profiles, role, roi, refs):
     x, y, _, _ = roi
     settings = profiles.roles
+    rejections = Counter()
 
     def measure(masks):
-        try:
-            current, _ = _fixed_centres_from_masks(masks, settings, roi)
-            tolerance = max(2., .01 * math.dist(refs['yellow'], refs['red']))
-            if any(math.dist(current[key], refs[key]) > tolerance for key in refs):
-                return None
-            raw, processed = masks[role]
-            if not processed.any() or any(edge.any() for edge in
-                                          (processed[0], processed[-1], processed[:, 0], processed[:, -1])):
-                return None
-            if np.count_nonzero(raw & processed) < .9 * np.count_nonzero(processed):
-                return None
-            template = learn_marker_template(processed, (current['yellow'][0]-x, current['yellow'][1]-y),
-                                             (current['red'][0]-x, current['red'][1]-y))
-            moments = cv2.moments(processed, binaryImage=True)
-            centre = (x + moments['m10']/moments['m00'], y + moments['m01']/moments['m00'])
-            return reference_angle(current['yellow'], current['red'], centre), template
-        except ValueError:
-            return None
+        current, _ = _fixed_centres_from_masks(masks, settings, roi)
+        tolerance = max(2., .01 * math.dist(refs['yellow'], refs['red']))
+        if any(math.dist(current[key], refs[key]) > tolerance for key in refs):
+            raise ValueError('The orange or red reference moved since alignment.')
+        raw, processed = masks[role]
+        candidates = _candidate_contours(processed, settings[role].min_area)
+        if len(candidates) != 1:
+            raise ValueError(f'Found {len(candidates)} {role} candidates above Min area. Need exactly one.')
+        bx, by, bw, bh = cv2.boundingRect(candidates[0])
+        if bx == 0 or by == 0 or bx + bw >= processed.shape[1] or by + bh >= processed.shape[0]:
+            raise ValueError(f'The {role} marker touches the image or crop boundary.')
+        box = np.s_[by:by+bh, bx:bx+bw]
+        outline = np.zeros((bh, bw), np.uint8)
+        cv2.drawContours(outline, candidates, 0, 255, cv2.FILLED, offset=(-bx, -by))
+        marker = processed[box] & outline
+        if np.count_nonzero(raw[box] & marker) < .9 * np.count_nonzero(marker):
+            raise ValueError(f'Too much of the {role} marker is filled by Gap close.')
+        origin_x, origin_y = x + bx, y + by
+        pivot = (current['yellow'][0] - origin_x, current['yellow'][1] - origin_y)
+        reference = (current['red'][0] - origin_x, current['red'][1] - origin_y)
+        template = learn_marker_template(marker, pivot, reference)
+        moments = cv2.moments(marker, binaryImage=True)
+        centre = (moments['m10'] / moments['m00'], moments['m01'] / moments['m00'])
+        return reference_angle(pivot, reference, centre), template
 
     def observe(frame):
         masks = _setup_masks(frame, settings, (*FIXED_ROLES, role), roi)
-        return measure(masks), _render_setup_preview(frame, masks, settings, roi)
+        try:
+            sample = measure(masks)
+            status = 'Frame accepted. Keep the plate still.'
+        except ValueError as error:
+            sample = None
+            status = str(error)
+            rejections[status] += 1
+        view = _render_setup_preview(frame, masks, settings, roi)
+        view = cv2.copyMakeBorder(view, 0, 26, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+        cv2.putText(view, status, (8, view.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX,
+                    .46, (255, 255, 255), 1, cv2.LINE_AA)
+        return sample, view
 
     samples = capture_stable_angles(
         camera, observe, f'Hold {role} marker fully visible for {MARKER_CAPTURE_SECONDS:g} s | q cancels',
@@ -165,10 +191,19 @@ def capture_template(camera, profiles, role, roi, refs):
     valid = [sample for sample in samples if sample is not None]
     angles = [angle for angle, _ in valid]
     if not validate_template_stability(angles, len(samples)):
-        raise ValueError(
+        stats = angle_statistics(angles, len(samples), min_valid_fraction=MARKER_MIN_VALID_FRACTION)
+        detail = ''
+        if len(samples) < 30:
+            detail += ' Too few frames were processed during capture.'
+        if stats['std_angle_deg'] is not None and stats['std_angle_deg'] > 1:
+            detail += f" Angle variation was {stats['std_angle_deg']:.2f} degrees SD (maximum 1)."
+        if rejections:
+            reason, count = rejections.most_common(1)[0]
+            detail += f' Most common rejection affected {count} frames. {reason}'
+        raise TemplateCaptureError(
             f'{role} template needs a steady angle and at least 30 valid frames '
             f'({MARKER_MIN_VALID_FRACTION:.0%} of the sample or more) over {MARKER_CAPTURE_SECONDS:g} seconds. '
-            f'Found a complete marker in {len(valid)}/{len(samples)} frames.'
+            f'Found a complete marker in {len(valid)}/{len(samples)} frames.{detail}'
         )
     # A representative observed rectangle preserves the rigid template geometry.
     median = float(np.median([item['area_ratio'] for _, item in valid]))
@@ -239,8 +274,7 @@ def _fixed_centres_from_masks(masks, settings, roi):
     for role in FIXED_ROLES:
         colour = DISPLAY_COLOURS[role]
         _, mask = masks[role]
-        contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
-        contours=[c for c in contours if cv2.contourArea(c)>=settings[role].min_area]
+        contours = _candidate_contours(mask, settings[role].min_area)
         if len(contours)!=1: raise ValueError(f'Need exactly one clear {colour} marker in setup view.')
         cx, cy, cw, ch = cv2.boundingRect(contours[0])
         if cx <= 0 or cy <= 0 or cx + cw >= w or cy + ch >= h:
@@ -348,9 +382,14 @@ def main():
                     templates.clear()
                 fixed_area = cached_profile['shared']['fixed_area_ratios']
             for plate,role in PLATE_ROLES.items():
-                if plate not in templates:
-                    input(f'Expose the complete {role} rectangular marker, then press Enter.')
-                    templates[plate]=capture_template(camera,profiles,role,roi,refs)
+                while plate not in templates:
+                    answer = input(f'Expose the complete {role} rectangle. Press Enter to capture or type q to cancel: ')
+                    if answer.strip().lower() == 'q':
+                        return
+                    try:
+                        templates[plate] = capture_template(camera, profiles, role, roi, refs)
+                    except TemplateCaptureError as error:
+                        print(error)
             profile=build_assembly_profile(profiles,templates,fixed_area,frame_size=frame_size,
                                            camera=cached_profile['shared']['camera'] if cached_profile else None,
                                            physical_assembly=cached_profile['shared']['physical_assembly'] if cached_profile else None)
