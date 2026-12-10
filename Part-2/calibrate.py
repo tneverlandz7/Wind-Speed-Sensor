@@ -7,6 +7,7 @@ import cv2
 
 from calibration_preview import TerminalCommands
 from calibration_recording import run_recording, sheet_identity
+from reference_config import THICK_PLATE_MM
 from sensor_config import RUNS_DIR, load_setup, write_json
 from sensor_runtime import start_camera
 
@@ -31,11 +32,10 @@ def main(preview=True):
     print(f"Setup {setup['setup_id'][:12]} | Cropping {'ON' if setup['crop_enabled'] else 'OFF'}")
     print('Start the reference CSV on the laptop. Calibration will use the recorded timestamps directly.')
     print('Keep camera, pivot, marker, sheet and lighting unchanged throughout one run.')
-    print('With airflow off and plates at natural rest, record a separate zero window for each plate; expose a hidden marker if needed.')
-    print('For speed windows use: begincal both NAME or beginval both NAME, then end when the steady interval is complete.')
+    print('With airflow off and the plate at natural rest, record beginzero thick NAME.')
+    print('For speed windows use: begincal thick NAME or beginval thick NAME, then end when the steady interval is complete.')
     commands = TerminalCommands()
-    sheet = dict(name='two-plate assembly', plates={'thin': [70, 60, 1.5],
-                                                   'thick': [70, 60, 3.0]})
+    sheet = dict(name='thick plate', plates={'thick': list(THICK_PLATE_MM)})
     sheet_identity(sheet)
     from picamera2 import Picamera2
     with Picamera2() as camera:

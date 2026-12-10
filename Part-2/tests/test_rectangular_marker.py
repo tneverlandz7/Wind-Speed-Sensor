@@ -224,5 +224,36 @@ class RectangleTests(unittest.TestCase):
         self.assertFalse(fit.valid)
         self.assertIn('ambiguous',fit.status)
 
+    def test_complete_skewed_marker_recovers_the_diagonal_intersection(self):
+        full, pivot, reference = scene()
+        template = self.api().learn_marker_template(full, pivot, reference)
+        # A 62-degree rotation and a perspective warp about the marker centre.
+        # The projected centre remains near (156.34, 265.95).
+        skewed = np.zeros_like(full)
+        cv2.fillConvexPoly(skewed, np.array([[154, 239], [171, 277], [158, 284], [135, 249]]), 255)
+        roi = (0, 0, 360, 320)
+
+        fit = self.api().fit_rectangular_marker(skewed, skewed, pivot, reference, template, roi)
+
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(fit.source, 'quadrilateral')
+        self.assertAlmostEqual(fit.angle_deg, -152, delta=1)
+        np.testing.assert_allclose(fit.centre, (156.34, 265.95), atol=1)
+
+        clipped = skewed.copy()
+        clipped[267:] = 0
+        extra_candidate = cv2.circle(skewed.copy(), (310, 240), 9, 255, -1)
+        for label, mask, candidate_roi, active_template in [
+            ('occluded', clipped, roi, template),
+            ('crop boundary', clipped, (0, 0, 360, 267), template),
+            ('competing colour match', extra_candidate, roi, template),
+            ('outside verified sweep', skewed, roi, {**template, 'sweep_deg': [-110, -70]}),
+        ]:
+            with self.subTest(label=label):
+                rejected = self.api().fit_rectangular_marker(
+                    mask, mask, pivot, reference, active_template, candidate_roi,
+                )
+                self.assertFalse(rejected.valid, rejected.source)
+
 
 if __name__=='__main__': unittest.main()

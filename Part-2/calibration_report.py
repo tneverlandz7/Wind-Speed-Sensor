@@ -1,4 +1,4 @@
-"""Standalone SVG timeline for both plate angles and the measured reference speed."""
+"""Standalone SVG timeline for the thick plate angle and the measured reference speed."""
 from datetime import datetime, timezone
 import math
 import xml.etree.ElementTree as ET
@@ -13,7 +13,7 @@ def write_timeline(path, result):
         raise ValueError('Timeline requires a positive recording duration.')
     root = ET.Element('svg', xmlns='http://www.w3.org/2000/svg', width='1200', height='820',
                       viewBox='0 0 1200 820', role='img')
-    ET.SubElement(root, 'title').text = 'Aligned two-plate camera and measured reference windows'
+    ET.SubElement(root, 'title').text = 'Aligned thick plate camera and measured reference windows'
     ET.SubElement(root, 'rect', width='1200', height='820', fill='white')
     group = ET.SubElement(root, 'g', {'font-family': 'sans-serif', 'font-size': '13', 'fill': '#17212b'})
 
@@ -24,12 +24,11 @@ def write_timeline(path, result):
         ET.SubElement(group, 'line', x1=str(x1), y1=str(y1), x2=str(x2), y2=str(y2), **attrs)
 
     x = lambda stamp: 90 + 1070 * (stamp - origin) / (finish - origin)
-    text(90, 28, 'Camera / reference alignment — ' + result['run'].get('sheet', {}).get('name', 'two-plate assembly'),
+    text(90, 28, 'Camera / reference alignment — ' + result['run'].get('sheet', {}).get('name', 'thick plate'),
          **{'font-size': '20'})
     text(90, 52, 'Separate axes; only marked steady intervals enter analysis. Red windows were excluded.')
     series = []
-    for plate, label, colour in (('thin', 'Thin plate deflection (degrees)', '#16833a'),
-                                 ('thick', 'Thick plate deflection (degrees)', '#126bb5')):
+    for plate, label, colour in [('thick', 'Thick plate deflection (degrees)', '#16833a')]:
         baseline = result['baseline_angle'].get(plate)
         values = [(row['aligned_epoch_s'], angular_difference(row['angles'][plate], baseline)
                    if baseline is not None and row['angles'].get(plate) is not None else None) for row in camera]

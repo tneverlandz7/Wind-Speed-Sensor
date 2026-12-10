@@ -1,4 +1,4 @@
-"""Live two-plate wind sensor. Run on the Pi desktop: python wind_sensor.py."""
+"""Live single-plate wind sensor. Run on the Pi desktop: python wind_sensor.py."""
 
 import csv
 import time
@@ -26,7 +26,7 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
     session = SensorSession(camera, setup, epoch_clock=epoch_clock)
     print(f'Logging to {path}')
     print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['session_geometry']['roi']}")
-    print('Reporting each enabled plate independently; hidden/uncertain plates show no speed.')
+    print('Reporting the green thick plate. Unavailable angles show no speed.')
     display_at = last_status_at = 0
     count = 0
     closed_cleanly = False
@@ -37,7 +37,7 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
             writer.writeheader()
             while True:
                 row, frame, result = session.read(baselines)
-                row = apply_plate_models(row, curves, setup['enabled'], zero_ready)
+                row = apply_plate_models(row, curves, zero_ready)
                 writer.writerow(row)
                 count += 1
                 if count % 60 == 0:
@@ -46,7 +46,7 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                 if now - last_status_at >= 1:
                     last_status_at = now
                     parts = []
-                    for plate in ('thin', 'thick'):
+                    for plate in ('thick',):
                         speed = row[plate + '_wind_speed_m_s']
                         value = '--' if speed is None else f'{speed:.3f} m/s'
                         status = row[plate + '_model_status']
@@ -76,10 +76,9 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
 def main():
     setup = load_setup(SETUP_PATH)
     bundle = load_bundle(MODEL_PATH, setup, keep_compatible=True)
-    ready = [plate for plate in ('thin', 'thick') if plate in bundle['curves'] and setup['enabled'][plate]]
-    if not ready:
-        raise ValueError('No enabled plate has a calibration curve. Run calibration first.')
-    print(f"Setup {setup['setup_id'][:12]} | enabled calibrated plates: {', '.join(ready)}")
+    if 'thick' not in bundle['curves']:
+        raise ValueError('No thick plate calibration curve. Run calibration first.')
+    print(f"Setup {setup['setup_id'][:12]} | calibrated thick plate")
     print('Check that the same assembly, markers, camera alignment and lighting are installed.')
     print('If physical geometry moved, repeat setup and calibration. This software cannot detect every change.')
     from picamera2 import Picamera2

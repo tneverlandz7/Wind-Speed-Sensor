@@ -53,7 +53,7 @@ class MarkerProfileTests(unittest.TestCase):
         import marker_profiles
         return marker_profiles
 
-    def test_four_roles_roundtrip_actual_controls_and_obsolete_rejection(self):
+    def test_three_roles_roundtrip_actual_controls_and_obsolete_rejection(self):
         api = self.api()
         profiles = api.MarkerProfiles()
         metadata = dict(ExposureTime=2345, AnalogueGain=1.37, ColourGains=(1.7, 1.2))
@@ -63,7 +63,7 @@ class MarkerProfileTests(unittest.TestCase):
             loaded = api.load_marker_profiles(path)
             self.assertEqual(loaded.controls['ExposureTime'], 2345)
             self.assertEqual(loaded.controls['AnalogueGain'], 1.37)
-            self.assertEqual(set(loaded.roles), {'green', 'blue', 'yellow', 'red'})
+            self.assertEqual(set(loaded.roles), {'green', 'yellow', 'red'})
             self.assertEqual(loaded.roles, profiles.roles)
             path.write_text('{"version":1,"lower":[35,100,100]}')
             with self.assertRaisesRegex(ValueError, 'tuning'):
@@ -75,7 +75,7 @@ class MarkerProfileTests(unittest.TestCase):
         from colour_processing import colour_masks
         profiles = api.MarkerProfiles()
         for hue, owner in [(10, 'red'), (11, 'yellow'), (16, 'yellow'), (24, 'yellow'),
-                           (30, None), (35, 'green'), (110, 'blue'), (175, 'red'), (3, 'red')]:
+                           (30, None), (35, 'green'), (110, None), (175, 'red'), (3, 'red')]:
             hsv = np.full((40, 60, 3), (hue, 240, 240), np.uint8)
             frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
             hits = [role for role, settings in profiles.roles.items() if colour_masks(frame, settings)[0].any()]
@@ -113,9 +113,9 @@ class MarkerProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'settings.json'
             run_colour_test(camera, path, Path(folder) / 'snapshots', ui=ui, clock=lambda: next(ticks))
-            self.assertEqual(json.loads(path.read_text())["version"], 2, "live loop still saves obsolete single-role tuning")
+            self.assertEqual(json.loads(path.read_text())["version"], 3, "live loop still saves obsolete single-role tuning")
             saved = api.load_marker_profiles(path)
-            self.assertEqual(saved.blue.close_gap, 2)
+            self.assertEqual(saved.yellow.close_gap, 2)
             self.assertEqual(saved.green.close_gap, 0)
             self.assertEqual(saved.controls['ColourGains'], (1.2, 1.4))
 

@@ -11,25 +11,15 @@ import numpy as np
 from calibration_recording import sheet_identity
 from calibration_timing import finite_number
 from sensor_config import load_setup
+from sensor_io import FORMAT_VERSION
 from sensor_runtime import angular_difference, summarise_observations, FIT_FIELDS
 
 
-def select_calibration_plate(reference_mean_mps, ranges, enabled=None):
-    """Assign a measured window to one exclusive plate range."""
-    speed = finite_number(reference_mean_mps, 'Reference speed')
-    low, high = ranges['overall_min_mps'], ranges['overall_max_mps']
-    crossover, owner = ranges['crossover_mps'], ranges['boundary_owner']
-    if speed < low or speed > high:
-        return None
-    if speed < crossover:
-        plate = 'thin'
-    elif speed > crossover:
-        plate = 'thick'
-    else:
-        plate = owner
-    if enabled is not None and not enabled.get(plate, False):
-        return None
-    return plate
+def select_calibration_plate(reference_mean_mps, ranges):
+    reference_mean_mps = finite_number(reference_mean_mps, "Reference speed")
+    if ranges['overall_min_mps'] < reference_mean_mps <= ranges['overall_max_mps']:
+        return 'thick'
+    return None
 
 
 @dataclass(frozen=True)
@@ -101,7 +91,7 @@ def read_reference_csv(path):
 def read_capture(run_dir):
     folder=Path(run_dir)
     metadata=json.loads((folder/'run.json').read_text())
-    if not isinstance(metadata,dict) or metadata.get('schema_version')!=2:
+    if not isinstance(metadata,dict) or metadata.get('schema_version')!=FORMAT_VERSION:
         raise ValueError('Unsupported run format. Rerun sensor setup and calibration recording.')
     if metadata.get('state') not in ('complete','interrupted'):
         raise ValueError('Camera run is unfinished or failed.')
@@ -123,7 +113,7 @@ def read_capture(run_dir):
             raise ValueError('Exposure clock anchor is inconsistent or uncertain.')
     if abs(anchors[1]['offset_ns']-anchors[0]['offset_ns'])>.10e9: raise ValueError('Pi clock step detected.')
     raw=read_csv(folder/'readings.csv',('sensor_timestamp_ns','frame_epoch_s','exposure_us',
-        'thin_status','thick_status','thin_reference_angle_deg','thick_reference_angle_deg'))
+        'thick_status','thick_reference_angle_deg'))
     rows=[];previous=None
     for source in raw:
         stamp=csv_number(source['sensor_timestamp_ns'],'Sensor timestamp')
@@ -133,7 +123,7 @@ def read_capture(run_dir):
         previous=stamp
         if abs(epoch-(stamp-round(exposure*1000)+anchors[0]['offset_ns'])/1e9)>1e-6: raise ValueError('Frame epoch disagrees with exposure timestamp.')
         angles={};statuses={};sources={};quality={}
-        for plate in ('thin','thick'):
+        for plate in ('thick',):
             status=source[plate+'_status'];value=source[plate+'_reference_angle_deg']
             statuses[plate]=status
             sources[plate]=source.get(plate+'_source') or None
@@ -149,20 +139,15 @@ def read_capture(run_dir):
     return metadata,setup,rows
 
 
-def read_windows(path, enabled=None, *, validation_only=False):
-    enabled = {'thin': True, 'thick': True} if enabled is None else enabled
-    if set(enabled) != {'thin', 'thick'} or not any(enabled.values()):
-        raise ValueError('Window validation needs at least one enabled plate.')
+def read_windows(path, *, validation_only=False):
     source = read_csv(path, ('name', 'role', 'target', 'start_epoch', 'end_epoch'))
     windows = []
     names = set()
     previous_end = None
     for row in source:
         name, role, target = row['name'], row['role'], row['target']
-        if not name or name in names or role not in ('zero', 'cal', 'val') or target not in ('thin','thick','both'):
-            raise ValueError('Window names, roles and thin/thick/both targets must be valid.')
-        if role == 'zero' and target == 'both':
-            raise ValueError('Each plate requires its own zero window.')
+        if not name or name in names or role not in ('zero', 'cal', 'val') or target != 'thick':
+            raise ValueError('Window names, roles and thick targets must be valid.')
         names.add(name)
         start = csv_number(row['start_epoch'], 'Window start')
         end = csv_number(row['end_epoch'], 'Window end') if row['end_epoch'] else None
@@ -181,8 +166,6 @@ def read_windows(path, enabled=None, *, validation_only=False):
         if window['role'] != 'zero':
             continue
         plate = window['target']
-        if not enabled[plate]:
-            raise ValueError(f'Cannot record a zero window for disabled plate {plate}.')
         if plate in seen_zeros:
             raise ValueError(f'Duplicate zero window for {plate}.')
         seen_zeros.add(plate)
@@ -200,19 +183,19 @@ def coverage(times, start, end, max_gap_s, label):
 
 
 def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capture=None,
-                      validation_baselines=None, range_policy=None):
+                      validation_baselines=None):
     settings=AnalysisSettings() if settings is None else settings
     metadata,setup,camera=read_capture(run_dir) if capture is None else capture
     if metadata.get('pi_boot_id')!=alignment.pi_boot_id: raise ValueError('Clock checks do not belong to this Pi boot.')
     reference=read_reference_csv(reference_path)
-    windows=read_windows(Path(run_dir)/'windows.csv',setup['enabled'],
+    windows=read_windows(Path(run_dir)/'windows.csv',
                          validation_only=validation_baselines is not None)
     for window in windows:
         if window['start_epoch']<metadata['started_epoch_s'] or (window['end_epoch'] or window['start_epoch'])>metadata['ended_epoch_s']:
             raise ValueError('Window outside recorded camera run.')
     for row in camera: row['aligned_epoch_s']=alignment.camera_to_reference(row['frame_epoch_s'])
     baselines=dict(validation_baselines or {});summaries=[];points=[];excluded=[];previous_speed=None
-    ranges=range_policy or setup['calibration_ranges'];enabled=setup['enabled']
+    ranges=setup['calibration_ranges']
     for window in windows:
         summary=dict(window,accepted=False,reason='');summaries.append(summary)
         if window['end_epoch'] is None:
@@ -237,12 +220,11 @@ def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capt
             if mean is not None and abs(mean)>settings.zero_reference_limit_m_s: reasons.append('zero reference is not near zero')
         elif mean is None: selected=None
         else:
-            selected=select_calibration_plate(mean,ranges,enabled)
-            if selected is None: reasons.append('reference speed outside 0..10 m/s or assigned plate disabled')
-            elif target!='both' and target!=selected: reasons.append(f'window target {target} does not match measured-speed range {selected}')
+            selected=select_calibration_plate(mean,ranges)
+            if selected is None: reasons.append('reference speed must be above 0 and at most 10 m/s')
         summary['selected_plate']=selected
-        for plate in ('thin', 'thick'):
-            for source in ('full', 'split', 'partial'):
+        for plate in ('thick',):
+            for source in ('full', 'split', 'partial', 'quadrilateral'):
                 summary[f'{plate}_{source}_fraction'] = sum(
                     row.get('sources', {}).get(plate) == source for row in raw
                 ) / max(len(raw), 1)
@@ -251,7 +233,7 @@ def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capt
                 values = [value for value in values if value is not None]
                 summary[f'{plate}_mean_{field}'] = math.fsum(values) / len(values) if values else None
         if selected and selected not in baselines and role!='zero': reasons.append(f'{selected} zero window must precede cal/val')
-        if selected and enabled.get(selected,False):
+        if selected:
             plate_rows=[dict(frame_epoch_s=r['aligned_epoch_s'],status=r['statuses'][selected],
                 raw_angle_deg=r['angles'][selected],angle_deg=r['angles'][selected]) for r in raw]
             stats=summarise_observations(plate_rows,settings.min_camera_samples);summary.update(stats)
@@ -277,5 +259,5 @@ def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capt
             role='validation' if role=='val' else 'calibration',window_name=window['name'],raw_file='readings.csv',quality_ok=True))
     inputs={name:provenance(Path(run_dir)/name) for name in ('run.json','setup.json','readings.csv','windows.csv')}
     inputs['reference']=provenance(reference_path)
-    return dict(schema_version=2,setup=setup,run=metadata,baseline_angle=baselines,points=points,
+    return dict(schema_version=FORMAT_VERSION,setup=setup,run=metadata,baseline_angle=baselines,points=points,
                 windows=summaries,excluded=excluded,inputs=inputs,settings=asdict(settings),camera=camera,reference=reference)

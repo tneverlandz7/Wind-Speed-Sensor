@@ -10,10 +10,12 @@ import cv2
 
 from calibration_preview import TerminalCommands
 from calibration_timing import FrameEpochClock, finite_number, pi_identity
+from sensor_io import FORMAT_VERSION
+from reference_config import THICK_PLATE_MM
 from sensor_config import load_setup, write_json
 from sensor_runtime import CSV_FIELDS, WINDOW, SensorSession, new_run_folder, render_observation
 
-COMMAND_HELP = 'Use beginzero thin|thick NAME, begincal/beginval thin|thick|both NAME, end, or stop.'
+COMMAND_HELP = 'Use beginzero thick NAME, begincal/beginval thick NAME, end, or stop.'
 
 
 def parse_recording_command(command):
@@ -23,22 +25,21 @@ def parse_recording_command(command):
     starts = {'beginzero': 'zero', 'begincal': 'cal', 'beginval': 'val'}
     if len(fields) == 3 and fields[0] in starts:
         verb, target, name = fields
-        if target in ('thin', 'thick') or target == 'both' and verb != 'beginzero':
+        if target == 'thick':
             return starts[verb], target, name
     raise ValueError(COMMAND_HELP)
 
 
 def sheet_identity(sheet):
-    if not isinstance(sheet, dict) or sheet.get('name') != 'two-plate assembly' or sheet.get('plates') != {'thin':[70,60,1.5],'thick':[70,60,3.0]}:
-        raise ValueError('Calibration requires the configured thin/thick two-plate assembly.')
+    if not isinstance(sheet, dict) or sheet.get('name') != 'thick plate' or sheet.get('plates') != {'thick': list(THICK_PLATE_MM)}:
+        raise ValueError('Calibration requires the configured thick plate assembly.')
     encoded = json.dumps(sheet, sort_keys=True, separators=(',', ':'), allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 class WindowRecorder:
-    def __init__(self, stream, enabled=None):
+    def __init__(self, stream):
         self.stream = stream
-        self.enabled = {'thin': True, 'thick': True} if enabled is None else dict(enabled)
         self.rows = []
         self.active = None
         self._save()
@@ -51,18 +52,14 @@ class WindowRecorder:
         self.stream.truncate()
         self.stream.flush()
 
-    def begin(self, role, name, epoch_s, target='both'):
+    def begin(self, role, name, epoch_s, target='thick'):
         epoch = finite_number(epoch_s, 'Window time')
         if self.active is not None:
             raise ValueError('End the active window before beginning another.')
-        if role not in ('zero', 'cal', 'val') or target not in ('thin', 'thick', 'both'):
-            raise ValueError('Choose zero/cal/val and target thin/thick/both.')
+        if role not in ('zero', 'cal', 'val') or target != 'thick':
+            raise ValueError('Choose zero/cal/val and target thick.')
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', name) or any(r['name'] == name for r in self.rows):
             raise ValueError('Window names must be unique, up to 80 letters/numbers/dots/dashes/underscores.')
-        if role == 'zero' and target == 'both':
-            raise ValueError('Record thin and thick zero windows separately.')
-        if target != 'both' and not self.enabled[target]:
-            raise ValueError(f'The {target} plate is disabled in this recording.')
         if role == 'zero' and any(r['role'] == 'zero' and r['target'] == target for r in self.rows):
             raise ValueError(f'Duplicate zero window for {target}.')
         if self.rows and epoch < self.rows[-1]['end_epoch']:
@@ -98,7 +95,7 @@ def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
     write_json(folder / 'setup.json', setup)
     # Validate the exact saved snapshot before recording.
     load_setup(folder / 'setup.json')
-    metadata = dict(schema_version=2, run_id=uuid.uuid4().hex, state='recording',
+    metadata = dict(schema_version=FORMAT_VERSION, run_id=uuid.uuid4().hex, state='recording',
                     setup_id=setup['setup_id'], sheet=dict(sheet_profile), sheet_id=sheet_id,
                     calibration_ranges=setup['calibration_ranges'],
                     pi_boot_id=identity['boot_id'], pi_hostname=identity.get('hostname', ''),
@@ -112,14 +109,14 @@ def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
     windows = None
     print(f'Continuous camera recording: {folder}')
     print(COMMAND_HELP)
-    print('Zeros are recorded separately. Wind windows route after CSV import using the measured reference speed.')
+    print('Record one zero at rest. Wind windows use the measured reference speed after CSV import.')
     print('Recording transitions too; only marked windows will be used. q in video stops with partial data retained.')
     try:
         with (folder / 'readings.csv').open('x', newline='') as raw, \
              (folder / 'windows.csv').open('x+', newline='') as markers:
             writer = csv.DictWriter(raw, fieldnames=CSV_FIELDS)
             writer.writeheader()
-            windows = WindowRecorder(markers, setup['enabled'])
+            windows = WindowRecorder(markers)
             while True:
                 row, frame, result = session.read()
                 writer.writerow(row)
@@ -157,7 +154,7 @@ def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
                         elapsed = row['frame_epoch_s'] - windows.active['start_epoch']
                         message = f"Recording {windows.active['role']} {windows.active['target']} / {windows.active['name']} | {elapsed:.1f} s | end"
                         if windows.active['role'] != 'zero':
-                            message += ' | plate assigned offline from reference CSV'
+                            message += ' | speed read during CSV analysis'
                     else:
                         message = 'Continuous recording | terminal: beginzero, begincal, beginval'
                     cv2.imshow(WINDOW, render_observation(frame, result, setup, row, message))

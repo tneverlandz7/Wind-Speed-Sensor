@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 
+from sensor_io import UnsupportedFormatError
+
 import cv2
 import numpy as np
 
@@ -97,7 +99,15 @@ def _show_role_sliders(ui, settings):
 
 def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.monotonic):
     settings_path = Path(settings_path)
-    profiles = load_marker_profiles(settings_path) if settings_path.exists() else MarkerProfiles()
+    try:
+        profiles = load_marker_profiles(settings_path)
+    except FileNotFoundError:
+        profiles = MarkerProfiles()
+    except UnsupportedFormatError as error:
+        if type(error.version) is not int or error.version not in (1, 2):
+            raise
+        print('Previous tuning format. Starting with fresh defaults for the green thick plate. Press s to replace the old tuning.')
+        profiles = MarkerProfiles()
     active = 'green'
     settings = profiles.green
     locked = False
@@ -113,7 +123,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
         next_display = 0
         performance = 'Waiting for first performance report'
         print('Wait for exposure/white balance to settle, then tune HSV. H low > high wraps red.')
-        print('1 green/thin | 2 blue/thick | 3 orange/pivot | 4 red/reference')
+        print('1 green/thick | 2 orange/pivot | 3 red/reference')
         print('q quit | s save ALL roles | p snapshots | l freeze actual controls | a auto')
         while True:
             frame, metadata = capture_frame(camera)
@@ -159,7 +169,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                 break
             if ui.getWindowProperty(CONTROLS, cv2.WND_PROP_VISIBLE) == 0:
                 break
-            if key in tuple(map(ord, '1234')):
+            if key in tuple(map(ord, '123')):
                 active = ROLES[key - ord('1')]
                 settings = profiles.roles[active]
                 _show_role_sliders(ui, settings)

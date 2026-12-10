@@ -15,13 +15,10 @@ class ReferenceTrackingConfig:
     roi: tuple
     profiles: object
     templates: dict
-    enabled: dict
     alignment: dict | None = None
     fixed_area_ratios: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        if set(self.enabled)!=set(PLATE_ROLES) or any(type(v) is not bool for v in self.enabled.values()) or not any(self.enabled.values()):
-            raise ValueError('Enable thin, thick or both plates.')
         if len(self.roi)!=4 or any(type(v) is not int for v in self.roi) or min(self.roi[:2])<0 or min(self.roi[2:])<=0:
             raise ValueError('ROI must be nonnegative x/y and positive integer width/height.')
 
@@ -63,11 +60,9 @@ def detect_reference_markers(frame, config):
     if x+w>frame.shape[1] or y+h>frame.shape[0]: raise ValueError('Crop exceeds frame.')
     masks,raw_masks,refs={}, {}, {}
     for role in ROLES:
-        enabled=role not in PLATE_ROLES.values() or config.enabled[next(k for k,v in PLATE_ROLES.items() if v==role)]
         raw=np.zeros(frame.shape[:2],np.uint8); processed=raw.copy()
-        if enabled:
-            a,b=colour_masks(frame[y:y+h,x:x+w],config.profiles.roles[role])
-            raw[y:y+h,x:x+w],processed[y:y+h,x:x+w]=a,b
+        a,b=colour_masks(frame[y:y+h,x:x+w],config.profiles.roles[role])
+        raw[y:y+h,x:x+w],processed[y:y+h,x:x+w]=a,b
         raw_masks[role],masks[role]=raw,processed
     error=None
     for role in ('yellow','red'):
@@ -95,7 +90,6 @@ def detect_reference_markers(frame, config):
                     error=f'{DISPLAY_COLOURS[role]}: camera moved; realign'
     plates={}
     for plate,role in PLATE_ROLES.items():
-        if not config.enabled[plate]: plates[plate]=PlateObservation(status='disabled'); continue
         if error: plates[plate]=PlateObservation(status=error); continue
         if plate not in config.templates: plates[plate]=PlateObservation(status='template_required'); continue
         fit=fit_rectangular_marker(raw_masks[role],masks[role],refs['yellow']['centre'],refs['red']['centre'],

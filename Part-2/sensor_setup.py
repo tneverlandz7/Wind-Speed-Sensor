@@ -9,11 +9,12 @@ import numpy as np
 from camera_config import capture_frame, configure_camera, frame_duration_us, lock_current_controls, require_frame_period
 from colour_processing import colour_masks
 from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, tracking_config
-from marker_profiles import DISPLAY_COLOURS, PLATE_ROLES, load_marker_profiles
+from marker_profiles import DISPLAY_COLOURS, MARKER_COLOURS_BGR, PLATE_ROLES, load_marker_profiles
 from rectangular_marker import learn_marker_template, reference_angle
-from reference_config import (build_assembly_profile, compatible_zero_setup_ids,
+from reference_config import (build_assembly_profile,
                               make_reference_setup, project_reference_roi)
-from sensor_runtime import angular_difference, check_session_zero, render_observation, summarise_observations
+from sensor_runtime import (angular_difference, check_session_zero, highlight_colour_matches,
+                            render_observation, summarise_observations)
 from plate_calibration import load_bundle
 from reference_tracking import detect_reference_markers
 from sensor_io import fingerprint
@@ -21,6 +22,35 @@ from sensor_io import fingerprint
 
 MARKER_CAPTURE_SECONDS = 2.0
 MARKER_MIN_VALID_FRACTION = 0.75
+FIXED_ROLES = ('yellow', 'red')
+
+
+def _setup_masks(frame, settings, roles, roi):
+    x, y, w, h = roi
+    region = frame[y:y+h, x:x+w]
+    return {role: colour_masks(region, settings[role]) for role in roles}
+
+
+def _render_setup_preview(frame, masks, settings, roi):
+    """Highlight colour matches before setup has learned the marker geometry."""
+    x, y, w, h = roi
+    view = cv2.resize(frame, (666, 495))
+    scale_x = view.shape[1] / frame.shape[1]
+    scale_y = view.shape[0] / frame.shape[0]
+    raw_matches = np.zeros(frame.shape[:2], np.uint8)
+    region = raw_matches[y:y+h, x:x+w]
+    for raw, _ in masks.values():
+        region |= raw
+    highlight_colour_matches(view, (raw_matches,))
+    for role, (_, processed) in masks.items():
+        contours, _ = cv2.findContours(processed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            if cv2.contourArea(contour) >= settings[role].min_area:
+                bx, by, bw, bh = cv2.boundingRect(contour)
+                top_left = (round((x + bx) * scale_x), round((y + by) * scale_y))
+                bottom_right = (round((x + bx + bw) * scale_x), round((y + by + bh) * scale_y))
+                cv2.rectangle(view, top_left, bottom_right, MARKER_COLOURS_BGR[role], 2)
+    return view
 
 
 def reusable_profile(previous_setup, profiles):
@@ -39,12 +69,10 @@ def reusable_profile(previous_setup, profiles):
     return profile
 
 
-def missing_sweep_checks(enabled, angle_ranges, samples, minimum_span_deg=1.0):
+def missing_sweep_checks(angle_ranges, samples, minimum_span_deg=1.0):
     """Require valid evidence near both ends and through the interior sweep."""
     missing = []
-    for plate, active in enabled.items():
-        if not active:
-            continue
+    for plate in PLATE_ROLES:
         ends = angle_ranges.get(plate, ())
         if len(ends) != 2 or any(value is None or not math.isfinite(value) for value in ends):
             missing.append(plate)
@@ -59,30 +87,6 @@ def missing_sweep_checks(enabled, angle_ranges, samples, minimum_span_deg=1.0):
         ):
             missing.append(plate)
     return missing
-
-
-def prompt_range_policy(previous=None):
-    previous = previous or {}
-    default = previous.get('crossover_mps')
-    while True:
-        hint = f' [Enter keeps {default:g}]' if default is not None else ' (4 is a trial value)'
-        raw = input(f'Thin/thick crossover in m/s{hint}: ').strip()
-        try:
-            crossover = float(raw) if raw else default
-        except ValueError:
-            crossover = None
-        if crossover is not None and 0 < crossover < 10:
-            break
-        print('Enter a crossover strictly between 0 and 10 m/s.')
-    owner_default = previous.get('boundary_owner')
-    while True:
-        hint = f' [Enter keeps {owner_default}]' if owner_default else ''
-        owner = input(f'Which plate owns a reading exactly at the crossover (thin/thick){hint}? ').strip().lower()
-        owner = owner or owner_default
-        if owner in ('thin', 'thick'):
-            return dict(overall_min_mps=0, overall_max_mps=10, crossover_mps=crossover,
-                        boundary_owner=owner)
-        print('Enter thin or thick.')
 
 
 def begin_setup_preview(camera, tuning_path):
@@ -116,8 +120,9 @@ def capture_stable_angles(camera, observe, title, duration=5.0):
     try:
         while time.monotonic() < deadline:
             frame, _ = capture_frame(camera)
-            samples.append(observe(frame))
-            cv2.imshow(title, cv2.resize(frame, (666, 495)))
+            sample, view = observe(frame)
+            samples.append(sample)
+            cv2.imshow(title, view)
             if cv2.waitKey(1) & 0xff in (27, ord('q')):
                 raise KeyboardInterrupt
     finally:
@@ -126,15 +131,16 @@ def capture_stable_angles(camera, observe, title, duration=5.0):
 
 
 def capture_template(camera, profiles, role, roi, refs):
-    x, y, w, h = roi
+    x, y, _, _ = roi
+    settings = profiles.roles
 
-    def observe(frame):
+    def measure(masks):
         try:
-            current, _ = _fixed_centres(frame, profiles, roi)
+            current, _ = _fixed_centres_from_masks(masks, settings, roi)
             tolerance = max(2., .01 * math.dist(refs['yellow'], refs['red']))
             if any(math.dist(current[key], refs[key]) > tolerance for key in refs):
                 return None
-            raw, processed = colour_masks(frame[y:y+h, x:x+w], profiles.roles[role])
+            raw, processed = masks[role]
             if not processed.any() or any(edge.any() for edge in
                                           (processed[0], processed[-1], processed[:, 0], processed[:, -1])):
                 return None
@@ -147,6 +153,10 @@ def capture_template(camera, profiles, role, roi, refs):
             return reference_angle(current['yellow'], current['red'], centre), template
         except ValueError:
             return None
+
+    def observe(frame):
+        masks = _setup_masks(frame, settings, (*FIXED_ROLES, role), roi)
+        return measure(masks), _render_setup_preview(frame, masks, settings, roi)
 
     samples = capture_stable_angles(
         camera, observe, f'Hold {role} marker fully visible for {MARKER_CAPTURE_SECONDS:g} s | q cancels',
@@ -174,15 +184,12 @@ def capture_alignment_zeros(camera, setup, config, previous_setup):
         checks = {}
         for plate, evidence in previous_setup.get('zero_checks', {}).items():
             if (plate in PLATE_ROLES and isinstance(evidence, dict)
-                    and evidence.get('setup_id') in compatible_zero_setup_ids(setup, plate)):
-                checks[plate] = evidence
-            elif (plate in PLATE_ROLES and not setup['enabled'][plate]
-                  and previous_setup['alignment_id'] == setup['alignment_id']):
+                    and evidence.get('setup_id') in {setup['setup_id']}):
                 checks[plate] = evidence
         if checks:
             setup['zero_checks'] = checks
     for plate, curve in bundle['curves'].items():
-        if not setup['enabled'][plate] or check_session_zero(setup, bundle, curve):
+        if check_session_zero(setup, bundle, curve):
             continue
         answer = input(f'Turn airflow off and expose the {plate} marker at natural rest. '
                        'Press Enter to check for five seconds, or type skip: ').strip().lower()
@@ -190,7 +197,10 @@ def capture_alignment_zeros(camera, setup, config, previous_setup):
         samples = []
         if answer == '':
             def observe(frame):
-                return detect_reference_markers(frame, config).plates[plate].reference_angle_deg
+                result = detect_reference_markers(frame, config)
+                angle = result.plates[plate].reference_angle_deg
+                row = {f'{plate}_reference_angle_deg': angle, f'{plate}_status': result.plates[plate].status}
+                return angle, render_observation(frame, result, setup, row)
             samples = capture_stable_angles(camera, observe, f'{plate} zero check | q cancels')
             angles = [angle for angle in samples if angle is not None]
         stats = angle_statistics(angles, len(samples))
@@ -219,12 +229,18 @@ def choose_roi(frame, enabled=True):
 
 
 def _fixed_centres(frame, profiles, roi):
+    settings = profiles.roles
+    masks = _setup_masks(frame, settings, FIXED_ROLES, roi)
+    return _fixed_centres_from_masks(masks, settings, roi)
+
+
+def _fixed_centres_from_masks(masks, settings, roi):
     x,y,w,h=roi; found={};areas={}
-    for role in ('yellow','red'):
+    for role in FIXED_ROLES:
         colour = DISPLAY_COLOURS[role]
-        _,mask=colour_masks(frame[y:y+h,x:x+w],profiles.roles[role])
+        _, mask = masks[role]
         contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
-        contours=[c for c in contours if cv2.contourArea(c)>=profiles.roles[role].min_area]
+        contours=[c for c in contours if cv2.contourArea(c)>=settings[role].min_area]
         if len(contours)!=1: raise ValueError(f'Need exactly one clear {colour} marker in setup view.')
         cx, cy, cw, ch = cv2.boundingRect(contours[0])
         if cx <= 0 or cy <= 0 or cx + cw >= w or cy + ch >= h:
@@ -241,12 +257,15 @@ def _fixed_centres(frame, profiles, roi):
 def capture_reference_alignment(camera, profiles, frame_size):
     """Acquire complete fixed references from a stable full-frame batch."""
     full_roi = (0, 0, *frame_size)
+    settings = profiles.roles
 
     def observe(frame):
+        masks = _setup_masks(frame, settings, FIXED_ROLES, full_roi)
+        view = _render_setup_preview(frame, masks, settings, full_roi)
         try:
-            return _fixed_centres(frame, profiles, full_roi)
+            return _fixed_centres_from_masks(masks, settings, full_roi), view
         except ValueError:
-            return None
+            return None, view
 
     samples = capture_stable_angles(
         camera, observe, f'Keep both fixed markers visible for {MARKER_CAPTURE_SECONDS:g} s | q cancels',
@@ -276,24 +295,25 @@ def capture_reference_alignment(camera, profiles, frame_size):
 
 def main():
     tuning_path=ROOT/'colour_settings.json'
-    if not tuning_path.exists(): raise ValueError('Run colour_test.py, tune all four marker colours and press s.')
+    if not tuning_path.exists(): raise ValueError('Run colour_test.py, tune all three marker colours and press s.')
     profiles=load_marker_profiles(tuning_path)
     try:
         previous_setup=load_setup(SETUP_PATH)
     except (FileNotFoundError, ValueError):
         previous_setup=None
-    enabled={'thin':input('Track thin green plate? [Y/n]: ').strip().lower()!='n',
-             'thick':input('Track thick blue plate? [Y/n]: ').strip().lower()!='n'}
-    if not any(enabled.values()): raise ValueError('Enable at least one plate.')
-    ranges = prompt_range_policy(previous_setup['calibration_ranges'] if previous_setup else None)
     from picamera2 import Picamera2
     with Picamera2() as camera:
         try:
             saved=begin_setup_preview(camera,tuning_path)
-            print('Move both plates through their sweep; keep fixed references visible.')
+            settings = profiles.roles
+            preview_roles = (*FIXED_ROLES, *PLATE_ROLES.values())
+            print('Check camera framing and keep both fixed references visible.')
             while True:
                 frame,metadata=capture_frame(camera)
-                cv2.imshow('Sensor setup | l lock | a auto | Enter crop | q quit',cv2.resize(frame,(666,495)))
+                full_roi = (0, 0, frame.shape[1], frame.shape[0])
+                masks = _setup_masks(frame, settings, preview_roles, full_roi)
+                cv2.imshow('Sensor setup | l lock | a auto | Enter crop | q quit',
+                           _render_setup_preview(frame, masks, settings, full_roi))
                 key=cv2.waitKey(25)&0xff
                 if key==ord('a'): camera.set_controls({'AeEnable':True,'AwbEnable':True});saved=None
                 elif key==ord('l'):
@@ -322,31 +342,26 @@ def main():
                 current_roles = profiles.payload()
                 for plate, role in PLATE_ROLES.items():
                     saved_plate = cached_profile['plates'][plate]
-                    if saved_plate['template'] is not None and (
-                        not enabled[plate] or fingerprint(saved_plate['colour']) == fingerprint(current_roles[role])
-                    ):
+                    if fingerprint(saved_plate['colour']) == fingerprint(current_roles[role]):
                         templates[plate] = saved_plate['template']
-                relearn = input('Relearn a marker template? [thin/thick/both, Enter to keep]: ').strip().lower()
-                if relearn not in ('', 'thin', 'thick', 'both'):
-                    raise ValueError('Choose thin, thick, both, or press Enter to keep the saved templates.')
-                for plate in templates.keys() & ({'thin', 'thick'} if relearn == 'both' else {relearn}):
-                    if enabled[plate]:
-                        del templates[plate]
+                if input('Relearn the green marker template? [y/N]: ').strip().lower() == 'y':
+                    templates.clear()
                 fixed_area = cached_profile['shared']['fixed_area_ratios']
             for plate,role in PLATE_ROLES.items():
-                if enabled[plate] and plate not in templates:
+                if plate not in templates:
                     input(f'Expose the complete {role} rectangular marker, then press Enter.')
                     templates[plate]=capture_template(camera,profiles,role,roi,refs)
             profile=build_assembly_profile(profiles,templates,fixed_area,frame_size=frame_size,
                                            camera=cached_profile['shared']['camera'] if cached_profile else None,
                                            physical_assembly=cached_profile['shared']['physical_assembly'] if cached_profile else None)
             geometry={'yellow':refs['yellow'],'red':refs['red'],'roi':roi,'roi_corners':roi_corners}
-            setup=make_reference_setup(profile,enabled,geometry,ranges)
+            setup=make_reference_setup(profile,geometry)
             config=tracking_config(setup)
-            if input('Viewed from the side, confirm the two overlapping hinges share this projected pivot. Type yes to continue: ').strip().lower()!='yes':
+            if input('Viewed from the side, confirm the orange marker is centred on the hinge axis. Type yes to continue: ').strip().lower()!='yes':
                 print('Setup cancelled; previous setup is unchanged.')
                 return
-            print('At each end of the expected sweep, press g for thin or b for thick while the marker is valid. Press f to confirm, s to save, or q to cancel.')
+            print('Press s to save or q to cancel. To record optional sweep limits, '
+                  'press g at each end, then f to confirm.')
             angle_ranges={plate:[None,None] for plate in PLATE_ROLES}
             sweep_samples = {plate: set() for plate in PLATE_ROLES}
             full_sweep_confirmed=False
@@ -360,12 +375,13 @@ def main():
                     row[plate+'_source']=obs.fit.source if obs.fit else None
                     if obs.valid and angle_ranges[plate][0] is not None:
                         sweep_samples[plate].add(round(obs.reference_angle_deg, 2))
-                cv2.imshow('Verify two-plate setup',render_observation(frame,observation,setup,row,'g/b capture sweep ends | f confirm | s save | q cancel'))
+                cv2.imshow('Verify thick plate setup', render_observation(
+                    frame, observation, setup, row, 's save | q cancel | optional sweep: g capture ends, f confirm',
+                ))
                 key=cv2.waitKey(30)&0xff
-                if key in (ord('g'),ord('b')):
-                    plate='thin' if key==ord('g') else 'thick'
-                    if not enabled[plate]: print(f'{plate} tracking is disabled.')
-                    elif observation.plates[plate].valid:
+                if key == ord('g'):
+                    plate = 'thick'
+                    if observation.plates[plate].valid:
                         angle = observation.plates[plate].reference_angle_deg
                         first, second = angle_ranges[plate]
                         full_sweep_confirmed = False
@@ -380,21 +396,27 @@ def main():
                             print(f'{plate}: move at least one degree to capture the other end.')
                     else: print(f'Cannot confirm {plate}: {observation.plates[plate].status}')
                 if key==ord('f'):
-                    missing=missing_sweep_checks(enabled,angle_ranges,sweep_samples)
+                    missing=missing_sweep_checks(angle_ranges,sweep_samples)
                     if missing: print('Move slowly through the full sweep with the marker visible: '+', '.join(missing))
-                    else: full_sweep_confirmed=True;print('Both ends of each enabled sweep confirmed.')
+                    else: full_sweep_confirmed=True;print('Both ends of the sweep confirmed.')
                 if key==ord('s'):
-                    if not full_sweep_confirmed:
-                        print('Sweep each enabled plate, then press f to confirm the full sweep before saving.')
-                        continue
                     cv2.destroyAllWindows()
-                    # Allow one degree at each end for image sampling and endpoint jitter.
-                    prior_sweeps = previous_setup['session_geometry'].get('sweeps', {}) if cached_profile else {}
-                    geometry['sweeps'] = {**prior_sweeps, **{
-                        plate: [low - 1, high + 1]
-                        for plate, (low, high) in angle_ranges.items() if enabled[plate]
-                    }}
-                    setup = make_reference_setup(profile, enabled, geometry, ranges)
+                    sweeps = {}
+                    if cached_profile is not None:
+                        sweeps = {
+                            plate: bounds
+                            for plate, bounds in previous_setup['session_geometry'].get('sweeps', {}).items()
+                            if cached_profile['plate_ids'][plate] == profile['plate_ids'][plate]
+                        }
+                    if full_sweep_confirmed:
+                        # Allow one degree at each end for image sampling and endpoint jitter.
+                        sweeps.update({
+                            plate: [low - 1, high + 1]
+                            for plate, (low, high) in angle_ranges.items()
+                        })
+                    if sweeps:
+                        geometry['sweeps'] = sweeps
+                    setup = make_reference_setup(profile, geometry)
                     config = tracking_config(setup)
                     capture_alignment_zeros(camera, setup, config, previous_setup)
                     save_setup(SETUP_PATH,setup)

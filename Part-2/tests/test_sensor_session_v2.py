@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,29 +66,31 @@ class SensorSessionV2Tests(unittest.TestCase):
 
     def test_session_exposes_reference_angle_deflection_and_fit_quality_separately(self):
         session = SensorSession(Camera(), profile_fixture())
-        row, _, result = session.read({'thin': -95})
-        self.assertEqual(row['thin_reference_angle_deg'], -90)
-        self.assertEqual(row['thin_deflection_deg'], 5)
-        self.assertIsNone(row['thick_deflection_deg'])
-        self.assertEqual(row['thin_boundary_residual_px'], result.plates['thin'].fit.boundary_residual_px)
+        row, _, result = session.read({'thick': -95})
+        self.assertEqual(row['thick_reference_angle_deg'], -90)
+        self.assertEqual(row['thick_deflection_deg'], 5)
+        self.assertEqual(row['thick_boundary_residual_px'], result.plates['thick'].fit.boundary_residual_px)
 
-    def test_setup_recorder_and_measurement_agree_on_split_and_partial_frames(self):
+    def test_setup_recorder_and_measurement_agree_on_marker_fits(self):
         initial = profile_fixture()
         profiles = MarkerProfiles(controls=initial['controls'])
         profiles.green = replace(profiles.green, close_gap=2)
         profile = build_assembly_profile(profiles, templates(), {'yellow': .016, 'red': .016},
                                          frame_size=(360, 320))
-        setup = make_reference_setup(profile, initial['enabled'], initial['session_geometry'],
-                                     initial['calibration_ranges'])
+        setup = make_reference_setup(profile, initial['session_geometry'])
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={})
-        sheet = dict(name='two-plate assembly', plates={'thin': [70, 60, 1.5], 'thick': [70, 60, 3.0]})
-        for case in ('closed seam', 'identifiable partial', 'uncertain sliver', 'missing reference'):
+        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
+        for case in ('closed seam', 'identifiable partial', 'visible skew', 'uncertain sliver', 'missing reference'):
             frame = assembly()
             if case == 'closed seam':
                 frame[150:171, 219:222] = 0
             elif case == 'identifiable partial':
                 frame[150:171, 200:218] = 0
+            elif case == 'visible skew':
+                frame[150:171, 200:241] = 0
+                cv2.fillConvexPoly(frame, np.array([[154, 239], [171, 277], [158, 284], [135, 249]]),
+                                   (0, 255, 0))
             elif case == 'uncertain sliver':
                 frame[150:171, 200:237] = 0
             else:
@@ -95,13 +98,19 @@ class SensorSessionV2Tests(unittest.TestCase):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
                 direct = detect_reference_markers(frame, tracking_config(setup))
                 if case == 'closed seam':
-                    self.assertIn(direct.plates['thin'].fit.source, ('full', 'split'))
+                    self.assertIn(direct.plates['thick'].fit.source, ('full', 'split'))
                     self.assertEqual(direct.raw_masks['green'][160, 220], 0)
                     self.assertEqual(direct.masks['green'][160, 220], 255)
                 elif case == 'identifiable partial':
-                    self.assertEqual(direct.plates['thin'].fit.source, 'partial')
+                    self.assertEqual(direct.plates['thick'].fit.source, 'partial')
+                elif case == 'visible skew':
+                    self.assertEqual(direct.plates['thick'].fit.source, 'quadrilateral')
+                    self.assertAlmostEqual(direct.plates['thick'].reference_angle_deg, -152, delta=1)
+                    preview = render_observation(frame, direct, setup, {})
+                    # The midpoint between the orange pivot and fitted green centre.
+                    np.testing.assert_array_equal(preview[662, 320], (0, 255, 0))
                 else:
-                    self.assertFalse(direct.plates['thin'].valid)
+                    self.assertFalse(direct.plates['thick'].valid)
                 capture_camera = SingleFrameCamera()
                 capture_camera.frame = frame
                 recorded = run_recording(capture_camera, setup, sheet, folder, preview=False,
@@ -113,14 +122,14 @@ class SensorSessionV2Tests(unittest.TestCase):
                 for path in (recorded / 'readings.csv', measured):
                     with path.open(newline='') as stream:
                         row = next(csv.DictReader(stream))
-                    marker = direct.plates['thin']
-                    self.assertEqual(row['thin_status'], marker.status)
+                    marker = direct.plates['thick']
+                    self.assertEqual(row['thick_status'], marker.status)
                     if marker.valid:
-                        self.assertEqual(row['thin_source'], marker.fit.source)
-                        self.assertAlmostEqual(float(row['thin_reference_angle_deg']), marker.reference_angle_deg)
-                        self.assertAlmostEqual(float(row['thin_centre_x']), marker.centre[0])
+                        self.assertEqual(row['thick_source'], marker.fit.source)
+                        self.assertAlmostEqual(float(row['thick_reference_angle_deg']), marker.reference_angle_deg)
+                        self.assertAlmostEqual(float(row['thick_centre_x']), marker.centre[0])
                     else:
-                        self.assertEqual(row['thin_reference_angle_deg'], '')
+                        self.assertEqual(row['thick_reference_angle_deg'], '')
 
     def test_preview_draws_fixed_reference_line(self):
         setup = profile_fixture()
@@ -135,34 +144,23 @@ class SensorSessionV2Tests(unittest.TestCase):
         setup = profile_fixture()
         row, frame, result = SensorSession(camera, setup).read()
         view = render_observation(frame, result, setup, row)
-        self.assertFalse(result.plates['thin'].valid)
+        self.assertFalse(result.plates['thick'].valid)
         np.testing.assert_array_equal(frame, original)
         blue, _, red = view[-800:][400, 550]
         self.assertGreater(blue, 0)
         self.assertGreater(red, 0)
 
-    def test_one_live_session_emits_independent_plate_angles_and_exposure_time(self):
+    def test_one_live_session_emits_thick_plate_angle_and_exposure_time(self):
         camera=Camera()
         setup=profile_fixture()
         session=SensorSession(camera,setup,epoch_clock=Clock())
         direct=session.config
-        row,frame,observation=session.read({'thin':0,'thick':0})
-        self.assertTrue(observation.plates['thin'].valid)
+        row,frame,observation=session.read({'thick':0})
         self.assertTrue(observation.plates['thick'].valid)
-        self.assertAlmostEqual(row['thin_reference_angle_deg'],observation.plates['thin'].reference_angle_deg)
         self.assertAlmostEqual(row['thick_reference_angle_deg'],observation.plates['thick'].reference_angle_deg)
         self.assertEqual(row['frame_epoch_s'],(1_000_000_000-1_000_000+99_000_000)/1e9)
         self.assertEqual(camera.released,1)
         self.assertEqual(frame.shape,assembly().shape)
-        self.assertEqual(set(row).intersection({'thin_status','thick_status'}),{'thin_status','thick_status'})
-
-    def test_hidden_blue_plate_does_not_blank_green_measurement(self):
-        camera=Camera();camera.frame[210:231,240:281]=0
-        row,_,result=SensorSession(camera,profile_fixture()).read({'thin':0,'thick':20})
-        self.assertEqual(row['thin_status'],'ok')
-        self.assertEqual(row['thick_status'],'not_visible')
-        self.assertIsNotNone(row['thin_reference_angle_deg'])
-        self.assertIsNone(row['thick_reference_angle_deg'])
-
+        self.assertFalse(any(key.startswith('thin_') for key in row))
 
 if __name__=='__main__':unittest.main()

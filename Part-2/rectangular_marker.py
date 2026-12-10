@@ -1,4 +1,4 @@
-"""Current-frame rigid rectangle fitting; partial observations are never centroids.
+"""Current-frame rectangle tracking with a four-corner fit for visible skewed markers.
 
 Metric tape dimensions are descriptive only. Templates are learned in a radial
 frame normalized by the fixed reference span. No previous frame is a measurement.
@@ -196,6 +196,62 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         return (cost + 1 - boundary_support, float(angle), corners, float(support),
                 residual, cost, boundary_support, tuple(supported_edges))
 
+    def fit_visible_quadrilateral(rigid_angles=()):
+        # Only a single intact-looking silhouette can use its observed corners.
+        # Closing may connect pieces, so derive the corners from raw evidence.
+        contours = [contour for contour in raw_contours if cv2.contourArea(contour) >= 1]
+        if clipped or len(groups) != 1 or len(contours) != 1:
+            return None
+        contour = contours[0]
+        bx, by, bw, bh = cv2.boundingRect(contour)
+        if bx <= x or by <= top or bx + bw >= x + w or by + bh >= top + h:
+            return None
+        epsilon = min(max_residual, .015 * cv2.arcLength(contour, True))
+        polygon = cv2.approxPolyDP(contour, epsilon, True)
+        if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+            return None
+        area = cv2.contourArea(polygon)
+        observed_area = cv2.contourArea(contour)
+        if not .75 * expected_area <= area <= 1.25 * expected_area or observed_area < .95 * area:
+            return None
+
+        corners = polygon.reshape(4, 2).astype(float)
+        # A projected rectangle can have diagonals that no longer bisect one
+        # another. An apparently smaller rectangle alone could be occluded.
+        first_midpoint = (corners[0] + corners[2]) / 2
+        second_midpoint = (corners[1] + corners[3]) / 2
+        if np.linalg.norm(first_midpoint - second_midpoint) <= 2:
+            return None
+        first = corners[2] - corners[0]
+        second = corners[3] - corners[1]
+        fraction, _ = np.linalg.solve(np.column_stack((first, -second)), corners[1] - corners[0])
+        centre = corners[0] + fraction * first
+        angle = sweep_centre + wrap(reference_angle(y, r, centre) - sweep_centre)
+        if not low <= angle <= high or abs(np.linalg.norm(centre - y) - radius) > 2:
+            return None
+        if any(abs(wrap(rigid_angle - angle)) > 1 for rigid_angle in rigid_angles):
+            return None
+
+        expected = project(angle)
+        corner_errors = np.linalg.norm(corners[:, None] - expected[None, :], axis=2)
+        closest = np.argmin(corner_errors, axis=1)
+        if len(set(closest)) != 4 or np.max(np.min(corner_errors, axis=1)) > max(2, .30 * min(lengths)):
+            return None
+        residuals = []
+        for start, end in zip(corners, np.roll(corners, -1, axis=0)):
+            count = max(3, math.ceil(np.linalg.norm(end - start)))
+            edge = np.rint(start + (end - start) * edge_sample_fractions(count)).astype(int)
+            errors = distances[edge[:, 1], edge[:, 0]]
+            if np.mean(errors <= max_residual) < .9:
+                return None
+            residuals.extend(errors)
+        return MarkerFit(
+            valid=True, status='ok', centre=tuple(map(float, centre)), corners=corners.tolist(),
+            source='quadrilateral', fragments=[contour], observed_area=float(observed_area),
+            reconstructed_area=float(area), angle_span_deg=0., centre_span_px=0.,
+            boundary_residual_px=float(np.median(residuals)), angle_deg=wrap(angle),
+        )
+
     for fragments in groups:
         points=np.vstack(fragments)
         gx,gy,gw,gh=cv2.boundingRect(points)
@@ -248,6 +304,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
                     return MarkerFit(status='ambiguous partial/group')
             candidates.extend((a,fragments,len(pixels),'partial') for a in plausible)
     if not candidates:
+        quadrilateral = fit_visible_quadrilateral()
+        if quadrilateral is not None:
+            return quadrilateral
         return MarkerFit(status='crop boundary' if clipped else ('partial_uncertain' if groups else 'not_visible'))
     # Rank nearby alternatives using distributed boundary support. A separate
     # group that passes the original score still competes, even if it exposes
@@ -271,6 +330,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
     angle_span=max(offsets)-min(offsets)
     centre_span=float(np.linalg.norm(np.ptp(centres,axis=0)))
     if angle_span>1+1e-8 or centre_span>2+1e-8:
+        quadrilateral = fit_visible_quadrilateral(angles)
+        if quadrilateral is not None:
+            return quadrilateral
         return MarkerFit(status='ambiguous partial/group')
     # Once the remaining fits agree on centre and angle, prefer visible full
     # geometry over a reconstruction from only one of its fragments.

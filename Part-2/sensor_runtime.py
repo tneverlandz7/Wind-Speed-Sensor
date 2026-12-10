@@ -13,9 +13,9 @@ import numpy as np
 from camera_config import capture_frame, configure_camera, require_frame_period
 from calibration_timing import finite_number
 from colour_test import FrameStats
+from marker_profiles import MARKER_COLOURS_BGR, PLATE_ROLES
 from reference_tracking import detect_reference_markers
 from sensor_config import tracking_config, write_json
-from reference_config import compatible_zero_setup_ids
 from sensor_io import fingerprint
 
 WINDOW = 'Wind sensor - ROI crop shown in blue'
@@ -24,10 +24,10 @@ PLATE_FIELDS = ('centre_x', 'centre_y', 'reference_angle_deg', 'deflection_deg',
 CSV_FIELDS = (
     'sensor_timestamp_ns', 'time_s', 'frame_epoch_s', 'host_epoch_s', 'exposure_us',
     'yellow_x', 'yellow_y', 'red_x', 'red_y', 'reference_span',
-    *(f'{plate}_{name}' for plate in ('thin', 'thick') for name in PLATE_FIELDS),
+    *(f'{plate}_{name}' for plate in PLATE_ROLES for name in PLATE_FIELDS),
     'skipped_frames', 'processing_ms',
 )
-MODEL_FIELDS = ('thin_wind_speed_m_s','thin_model_status','thick_wind_speed_m_s','thick_model_status')
+MODEL_FIELDS = ('thick_wind_speed_m_s', 'thick_model_status')
 
 
 def angular_difference(angle, baseline):
@@ -38,7 +38,7 @@ def check_session_zero(setup, bundle, curve):
     """Check current zero evidence without shifting the calibrated baseline."""
     check = setup.get('zero_checks', {}).get(curve.plate)
     calibration = bundle.get('zero_evidence', {}).get(curve.plate)
-    allowed_ids = compatible_zero_setup_ids(setup, curve.plate)
+    allowed_ids = {setup['setup_id']}
     calibration_matches = isinstance(calibration, dict) and (
         calibration.get('setup_id') == setup['setup_id']
         or (setup.get('alignment_id') is not None and calibration.get('alignment_id') == setup['alignment_id']
@@ -71,15 +71,12 @@ def check_session_zero(setup, bundle, curve):
     )
 
 
-def apply_plate_models(row, curves, enabled, zero_ready=None):
+def apply_plate_models(row, curves, zero_ready=None):
     """Add independent speed estimates without borrowing another plate's curve."""
     result = dict(row)
-    for plate in ('thin', 'thick'):
+    for plate in PLATE_ROLES:
         speed_key, model_key = plate + '_wind_speed_m_s', plate + '_model_status'
         result[speed_key] = None
-        if not enabled.get(plate, False):
-            result[model_key] = 'disabled'
-            continue
         status = result.get(plate + '_status', 'missing')
         if status != 'ok':
             result[model_key] = status
@@ -179,13 +176,17 @@ class SensorSession:
 
 
 
+def highlight_colour_matches(view, raw_masks):
+    matches = np.zeros(view.shape[:2], dtype=bool)
+    for mask in raw_masks:
+        matches |= cv2.resize(mask, view.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+    view[matches] = view[matches] // 2 + np.array((127, 0, 127), dtype=np.uint8)
+
+
 def render_observation(frame, result, setup, row, message=''):
     width=900; scale=width/frame.shape[1]
     view=cv2.resize(frame,(width,round(frame.shape[0]*scale)),interpolation=cv2.INTER_AREA)
-    matches = np.zeros(view.shape[:2], dtype=bool)
-    for mask in result.raw_masks.values():
-        matches |= cv2.resize(mask, (width, view.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
-    view[matches] = view[matches] // 2 + np.array((127, 0, 127), dtype=np.uint8)
+    highlight_colour_matches(view, result.raw_masks.values())
     geometry=setup.get('session_geometry',{})
     x,y,w,h=geometry.get('roi',(0,0,frame.shape[1],frame.shape[0]))
     x0,y0,x1,y1=round(x*scale),round(y*scale),round((x+w)*scale),round((y+h)*scale)
@@ -195,11 +196,12 @@ def render_observation(frame, result, setup, row, message=''):
     if all(point is not None for point in fixed_points):
         pivot_px, reference_px = [tuple(round(v * scale) for v in point) for point in fixed_points]
         cv2.line(view, pivot_px, reference_px, (255, 255, 255), 1)
-    for role,color in (('yellow',(0,128,255)),('red',(0,0,255))):
+    for role in ('yellow', 'red'):
         point=result.references.get(role,{}).get('centre')
         if point:
-            cv2.circle(view,tuple(round(v*scale) for v in point),4,color,-1)
-    for plate,color in (('thin',(0,255,0)),('thick',(255,0,0))):
+            cv2.circle(view,tuple(round(v*scale) for v in point),4,MARKER_COLOURS_BGR[role],-1)
+    for plate, role in PLATE_ROLES.items():
+        color = MARKER_COLOURS_BGR[role]
         obs=result.plates.get(plate)
         if obs is None: continue
         if obs.centre:
@@ -211,10 +213,9 @@ def render_observation(frame, result, setup, row, message=''):
                 box_colour = (0, 200, 255) if obs.fit.source == 'partial' else color
                 cv2.polylines(view,[np.round(np.array(obs.fit.corners)*scale).astype(np.int32)],True,box_colour,1)
     heading=np.zeros((130,width,3),np.uint8)
-    enabled=setup.get('enabled',{})
     lines=[f"CROPPING {'ON' if setup.get('crop_enabled') else 'OFF'} | ROI x={x} y={y} w={w} h={h}",
            'ORANGE PIVOT '+result.references.get('yellow',{}).get('status','--')+' | RED '+result.references.get('red',{}).get('status','--')]
-    for plate in ('thin', 'thick'):
+    for plate in PLATE_ROLES:
         angle = row.get(plate + '_reference_angle_deg')
         deflection = row.get(plate + '_deflection_deg')
         speed = row.get(plate + '_wind_speed_m_s')
@@ -222,10 +223,9 @@ def render_observation(frame, result, setup, row, message=''):
         deflection_text = '' if deflection is None else f' | deflection {deflection:+.2f} deg'
         speed_text = '--' if speed is None else f'{speed:.3f} m/s'
         status = row.get(plate + '_model_status', row.get(plate + '_status', ''))
-        tracking = 'ON' if enabled.get(plate) else 'OFF'
         source = row.get(plate + '_source')
         fit_label = ' | reconstructed' if source == 'partial' else f' | {source}' if source else ''
-        lines.append(f'{plate.upper()} {tracking} | {status}{fit_label} | ref {angle_text}{deflection_text} | speed {speed_text}')
+        lines.append(f'{plate.upper()} | {status}{fit_label} | ref {angle_text}{deflection_text} | speed {speed_text}')
     lines.append(message)
     for i,text in enumerate(lines):cv2.putText(heading,text[:125],(8,22+i*25),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,255),1,cv2.LINE_AA)
     return np.vstack((heading,view))

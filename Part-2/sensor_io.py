@@ -6,6 +6,16 @@ import os
 from pathlib import Path
 import tempfile
 
+FORMAT_VERSION = 3
+
+
+class UnsupportedFormatError(ValueError):
+    """A file belongs to a different sensor format."""
+
+    def __init__(self, version):
+        super().__init__('Unsupported file format. Rerun colour tuning, sensor setup and calibration.')
+        self.version = version
+
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
@@ -36,6 +46,7 @@ def write_json(path, payload):
 
 def read_versioned(path, field='version'):
     payload = json.loads(Path(path).read_text())
-    if not isinstance(payload, dict) or type(payload.get(field)) is not int or payload[field] != 2:
-        raise ValueError('Unsupported file format. Rerun colour tuning, sensor setup and calibration.')
+    version = payload.get(field) if isinstance(payload, dict) else None
+    if type(version) is not int or version != FORMAT_VERSION:
+        raise UnsupportedFormatError(version)
     return payload

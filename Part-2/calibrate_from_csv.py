@@ -11,10 +11,9 @@ from calibrate import write_points
 from plate_calibration import fit_plate_curve, save_bundle, load_bundle, write_plate_plot
 from calibration_report import write_timeline
 from calibration_timing import RecordedTimestampAlignment
-from reference_config import make_reference_setup
 from reference_calibration import AnalysisSettings, provenance, read_capture, summarise_windows
 from sensor_config import MODEL_PATH, SETUP_PATH, load_setup, write_json
-from sensor_io import fingerprint
+from sensor_io import FORMAT_VERSION, fingerprint
 from sensor_runtime import new_run_folder
 
 
@@ -48,7 +47,7 @@ def prepare_fit_points(points, settings):
 
 def validation_report(points, curves):
     validation={}
-    for plate in ('thin','thick'):
+    for plate in ('thick',):
         errors=[]; rejected=0
         curve=curves.get(plate)
         for point in points:
@@ -70,7 +69,7 @@ def validation_report(points, curves):
     return validation
 
 
-def analyse_run(run_dir, reference_path, settings=None, *, range_policy=None):
+def analyse_run(run_dir, reference_path, settings=None):
     run_dir = Path(run_dir)
     settings = AnalysisSettings() if settings is None else settings
     folder = new_run_folder(run_dir, 'analysis')
@@ -88,17 +87,11 @@ def analyse_run(run_dir, reference_path, settings=None, *, range_policy=None):
     inputs = folder / 'inputs'
     capture = read_capture(inputs)
     metadata, recorded_setup, rows = capture
-    analysis_setup = recorded_setup
-    if range_policy is not None:
-        analysis_setup = make_reference_setup(recorded_setup['profile'], recorded_setup['enabled'],
-                                              recorded_setup['session_geometry'], range_policy)
     start = min(metadata['started_epoch_s'], rows[0]['frame_epoch_s'])
     end = max(metadata['ended_epoch_s'], rows[-1]['frame_epoch_s'])
     alignment = RecordedTimestampAlignment(start, end, metadata['pi_boot_id'])
     alignment_info = dict(method='recorded_epoch_assumed_aligned', verified=False, offset_s=0.0)
-    result = summarise_windows(inputs, inputs / 'reference.csv', alignment, settings, capture=capture,
-                               range_policy=analysis_setup['calibration_ranges'])
-    result['setup'] = analysis_setup
+    result = summarise_windows(inputs, inputs / 'reference.csv', alignment, settings, capture=capture)
     result['clock_alignment'] = alignment_info
     for relative, expected in snapshot_hashes.items():
         if provenance(folder / relative)['sha256'] != expected:
@@ -115,8 +108,7 @@ def analyse_run(run_dir, reference_path, settings=None, *, range_policy=None):
     write_timeline(folder / 'timeline.svg', result)
     setup = result['setup']
     fit_errors={};curves={}
-    for plate in ('thin','thick'):
-        if not setup['enabled'][plate]: continue
+    for plate in ('thick',):
         selected=[point for point in result['points'] if point.get('plate')==plate]
         try:
             grouped=prepare_fit_points(selected,settings)
@@ -124,7 +116,7 @@ def analyse_run(run_dir, reference_path, settings=None, *, range_policy=None):
             curves[plate]=replace(curves[plate], calibration_profile_id=setup['plate_ids'][plate])
         except (ValueError,KeyError) as error:
             fit_errors[plate]=str(error)
-    bundle=dict(version=2,setup_id=metadata['setup_id'],plate_ids=setup['plate_ids'],
+    bundle=dict(version=FORMAT_VERSION,setup_id=metadata['setup_id'],plate_ids=setup['plate_ids'],
                 ranges=setup['calibration_ranges'],curves=curves,
                 zero_evidence={
                     row['selected_plate']: dict(
@@ -144,7 +136,7 @@ def analyse_run(run_dir, reference_path, settings=None, *, range_policy=None):
     validation = validation_report(result['points'], curves)
     write_json(folder/'validation.json',validation)
     files={str(path.relative_to(folder)):provenance(path)['sha256'] for path in sorted(folder.rglob('*')) if path.is_file()}
-    ready={plate:plate in curves and validation[plate]['count']>0 for plate in ('thin','thick')}
+    ready={plate:plate in curves and validation[plate]['count']>0 for plate in ('thick',)}
     coverage = {plate: [curve.speed_min, curve.speed_max] for plate, curve in curves.items()}
     uncovered = []
     policy = setup['calibration_ranges']
@@ -155,7 +147,7 @@ def analyse_run(run_dir, reference_path, settings=None, *, range_policy=None):
         covered_through = max(covered_through, end_speed)
     if covered_through < policy['overall_max_mps']:
         uncovered.append([covered_through, policy['overall_max_mps']])
-    write_json(folder/'analysis.json',dict(schema_version=2,run_id=metadata['run_id'],setup_id=metadata['setup_id'],
+    write_json(folder/'analysis.json',dict(schema_version=FORMAT_VERSION,run_id=metadata['run_id'],setup_id=metadata['setup_id'],
         plate_ids=setup['plate_ids'],calibration_ranges=setup['calibration_ranges'],fit_errors=fit_errors,
         activation_ready=ready,coverage_mps=coverage,uncovered_mps=uncovered,
         settings=asdict(settings),clock_alignment=alignment_info,files=files))
@@ -191,7 +183,7 @@ def analyse_validation_run(run_dir, reference_path, model_path, settings=None):
 
 def activate_analysis(analysis_dir,current_model_path,setup_path=SETUP_PATH):
     folder=Path(analysis_dir);manifest=json.loads((folder/'analysis.json').read_text())
-    if manifest.get('schema_version')!=2:raise ValueError('Unsupported analysis; rerun CSV analysis.')
+    if manifest.get('schema_version')!=FORMAT_VERSION:raise ValueError('Unsupported analysis; rerun CSV analysis.')
     if not any(manifest.get('activation_ready',{}).values()):raise ValueError('No plate curve has independent validation.')
     setup=load_setup(setup_path)
     if manifest.get('plate_ids')!=setup['plate_ids'] or manifest.get('calibration_ranges')!=setup['calibration_ranges']:
@@ -211,27 +203,20 @@ def activate_analysis(analysis_dir,current_model_path,setup_path=SETUP_PATH):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.with_name(f'.{destination.name}.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        current = None
         if destination.exists():
-            saved = json.loads(destination.read_text())
-            if not isinstance(saved, dict):
+            current = json.loads(destination.read_text())
+            if not isinstance(current, dict) or type(current.get('version')) is not int:
                 raise ValueError('Current calibration file is malformed.')
-            if saved.get('version') == 2:
-                if not isinstance(saved.get('ranges'), dict) or not isinstance(saved.get('curves'), dict):
-                    raise ValueError('Current calibration bundle is incomplete.')
-                if saved['ranges'] == setup['calibration_ranges']:
-                    # Read against the stored profile IDs so loading the
-                    # current profile cannot discard the other plate's curve.
-                    current = load_bundle(destination, dict(setup, plate_ids=saved.get('plate_ids')))
-        merged = dict(candidate)
-        if current is not None:
-            merged['curves'] = current['curves'] | candidate['curves']
-            merged['zero_evidence'] = current['zero_evidence'] | candidate['zero_evidence']
-            merged['plate_ids'] = candidate['plate_ids'] | {
-                plate: curve.calibration_profile_id for plate, curve in merged['curves'].items()
-            }
-        save_bundle(destination,merged)
-    return merged
+            if current['version'] > FORMAT_VERSION:
+                raise ValueError('Current calibration uses a newer format.')
+            if current['version'] >= 2 and (
+                not isinstance(current.get('ranges'), dict) or not isinstance(current.get('curves'), dict)
+            ):
+                raise ValueError('Current calibration bundle is incomplete.')
+            if current['version'] == FORMAT_VERSION:
+                load_bundle(destination, dict(setup, plate_ids=current.get('plate_ids')))
+        save_bundle(destination, candidate)
+    return candidate
 
 
 def main():
@@ -246,14 +231,10 @@ def main():
         folder = analyse_validation_run(run, reference, Path(model).expanduser(), settings)
         print(f'Validation results saved to {folder / "validation.json"}')
         return folder
-    use_current = input('Use the current sensor setup crossover? [y/N]: ').strip().lower() == 'y'
-    policy = load_setup()['calibration_ranges'] if use_current else None
-    folder = analyse_run(run, reference, settings=settings, range_policy=policy)
+    folder = analyse_run(run, reference, settings=settings)
     manifest = json.loads((folder / 'analysis.json').read_text())
     summary = json.loads((folder / 'summary.json').read_text())
     print(f"Source run: {manifest['run_id']}; candidate: {folder / 'calibration.json'}")
-    print(f"Exclusive ranges: thin below {manifest['calibration_ranges']['crossover_mps']:g} m/s; "
-          f"thick above; exact boundary belongs to {manifest['calibration_ranges']['boundary_owner']}.")
     print(f'Diagnostics saved to {folder}; inspect timeline.svg and windows_summary.csv.')
     for row in summary['windows']:
         if row['accepted']:
@@ -264,7 +245,7 @@ def main():
     if manifest['fit_errors']:
         for plate,error in manifest['fit_errors'].items(): print(f'{plate}: cannot fit: {error}')
     report = json.loads((folder / 'validation.json').read_text())
-    for plate in ('thin','thick'):
+    for plate in ('thick',):
         result = report[plate]
         bounds = manifest['coverage_mps'].get(plate)
         if bounds:

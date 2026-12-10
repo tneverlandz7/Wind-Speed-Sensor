@@ -1,11 +1,11 @@
-"""Version 2 independent thin/thick angle-speed curves and immutable bundle IO."""
+"""Thick plate angle-speed curve and immutable bundle IO."""
 from bisect import bisect_left
 from dataclasses import dataclass
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from sensor_io import finite, read_versioned, write_json
+from sensor_io import FORMAT_VERSION, UnsupportedFormatError, finite, read_versioned, write_json
 
 ANGLE_CONVENTION = 'shared_pivot_reference_v1'
 
@@ -34,29 +34,25 @@ class PlateCurve:
 
 
 def fit_plate_curve(plate, points, baseline, ranges):
-    if plate not in ('thin','thick'):raise ValueError('Unknown plate.')
+    if plate != 'thick':raise ValueError('Unknown plate.')
     baseline=finite(baseline,'plate zero angle')
     zero=[p for p in points if p.get('role')=='calibration' and p.get('reference_speed_m_s')==0]
     if not zero:raise ValueError(f'{plate} requires an explicit zero window.')
     if any(abs(finite(p.get('mean_raw_angle_deg', p['mean_angle_deg']),'zero angle')-baseline)>max(2,3*finite(p['std_angle_deg'],'zero std')) for p in zero):
         raise ValueError(f'{plate} zero windows are inconsistent.')
-    cross=ranges['crossover_mps'];owner=ranges['boundary_owner']
     selected=[]
     for p in points:
         if p.get('role')!='calibration' or p.get('reference_speed_m_s')==0:continue
         speed=finite(p.get('reference_speed_m_s'),'reference speed')
-        assigned='thin' if speed<cross or speed==cross and owner=='thin' else 'thick'
-        if assigned==plate:selected.append((speed,finite(p.get('mean_angle_deg'),'angle')))
+        if ranges['overall_min_mps'] < speed <= ranges['overall_max_mps']:selected.append((speed,finite(p.get('mean_angle_deg'),'angle')))
     by_speed={}
     for speed,angle in selected:by_speed.setdefault(speed,[]).append(angle)
-    zero_counts = plate == 'thin' and ranges['overall_min_mps'] == 0
-    if len(by_speed) + int(zero_counts) < 3:
+    if len(by_speed) < 3:
         raise ValueError(f'{plate} needs at least three distinct in-range calibration levels.')
     means=[]
     for speed,angles in sorted(by_speed.items()):
         if max(angles)-min(angles)>2:raise ValueError(f'{plate} has inconsistent repeat angles at {speed:g} m/s.')
         means.append((math.fsum(angles)/len(angles),speed))
-    if zero_counts:means.append((0.,0.))
     means.sort()
     angle_steps=[b[0]-a[0] for a,b in zip(means,means[1:])]
     speed_steps=[b[1]-a[1] for a,b in zip(means,means[1:])]
@@ -69,8 +65,7 @@ def fit_plate_curve(plate, points, baseline, ranges):
     usable=0
     for p in validation:
         speed=finite(p.get('reference_speed_m_s'),'validation speed')
-        assigned='thin' if speed<cross or speed==cross and owner=='thin' else 'thick'
-        if assigned==plate and curve.predict(finite(p.get('mean_angle_deg'),'validation angle')) is not None:usable+=1
+        if ranges['overall_min_mps'] < speed <= ranges['overall_max_mps'] and curve.predict(finite(p.get('mean_angle_deg'),'validation angle')) is not None:usable+=1
     if not usable:raise ValueError(f'{plate} has no usable in-range validation window.')
     return curve
 
@@ -80,23 +75,26 @@ def save_bundle(path,bundle):
     for plate,curve in bundle['curves'].items():
         curves[plate]=dict(profile_id=curve.calibration_profile_id,baseline_angle=curve.baseline_angle,
             angles=list(curve.angles),speeds=list(curve.speeds),speed_min=curve.speed_min,speed_max=curve.speed_max)
-    write_json(path,dict(version=2,angle_convention=ANGLE_CONVENTION,
+    write_json(path,dict(version=FORMAT_VERSION,angle_convention=ANGLE_CONVENTION,
                          setup_id=bundle['setup_id'],plate_ids=bundle['plate_ids'],
                          ranges=bundle['ranges'],curves=curves,zero_evidence=bundle.get('zero_evidence',{})))
 
 
 def load_bundle(path,setup, *, keep_compatible=False):
-    data=read_versioned(path)
+    try:
+        data = read_versioned(path)
+    except UnsupportedFormatError as error:
+        raise ValueError('Unsupported calibration format. Record and calibrate the thick plate.') from error
     if (data.get('angle_convention', ANGLE_CONVENTION) != ANGLE_CONVENTION
             or setup.get('angle_convention', ANGLE_CONVENTION) != ANGLE_CONVENTION):
         raise ValueError('Calibration angle convention is incompatible with this setup.')
     if data.get('plate_ids')!=setup['plate_ids'] and not keep_compatible:
         raise ValueError('Calibration bundle does not match this assembly/plate geometry.')
     if data.get('ranges')!=setup['calibration_ranges']:
-        raise ValueError('Calibration range policy changed; analyse the saved recordings under the selected crossover.')
+        raise ValueError('Calibration domain changed. Record and calibrate the thick plate.')
     curves={}
     for plate,item in data.get('curves',{}).items():
-        if plate not in ('thin','thick'):raise ValueError('Unknown plate curve.')
+        if plate != 'thick':raise ValueError('Unknown plate curve.')
         if item.get('profile_id') != setup['plate_ids'].get(plate):
             if keep_compatible and item.get('profile_id') == data.get('plate_ids', {}).get(plate):
                 continue
@@ -109,18 +107,12 @@ def load_bundle(path,setup, *, keep_compatible=False):
         speed_min=float(item['speed_min']);speed_max=float(item['speed_max'])
         if speed_min!=min(speeds) or speed_max!=max(speeds):
             raise ValueError(f'{plate} model range metadata does not match its curve coverage.')
-        ranges=data['ranges'];cross=ranges['crossover_mps'];owner=ranges['boundary_owner']
-        for speed in speeds:
-            if speed==0 and plate=='thin':continue
-            assigned='thin' if speed<cross or speed==cross and owner=='thin' else 'thick'
-            if not ranges['overall_min_mps']<=speed<=ranges['overall_max_mps'] or assigned!=plate:
-                raise ValueError(f'{plate} curve contains a speed outside its assigned range.')
-        if (plate == 'thin' and (0., 0.) not in zip(angles, speeds)
-                or plate == 'thick' and speed_min <= 0):
-            raise ValueError(f'{plate} curve has invalid zero-speed coverage.')
+        ranges = data['ranges']
+        if any(not ranges['overall_min_mps'] < speed <= ranges['overall_max_mps'] for speed in speeds):
+            raise ValueError('Thick curve requires positive speeds in the calibration domain.')
         curves[plate]=PlateCurve(plate,item['profile_id'],finite(item['baseline_angle'], 'Zero baseline'),angles,speeds,
                                   speed_min,speed_max)
-    return dict(version=2,angle_convention=ANGLE_CONVENTION,
+    return dict(version=FORMAT_VERSION,angle_convention=ANGLE_CONVENTION,
                 setup_id=data['setup_id'],plate_ids=setup['plate_ids'],ranges=data['ranges'],
                 curves=curves,zero_evidence={plate: evidence for plate, evidence in data.get('zero_evidence',{}).items()
                                             if plate in curves})
@@ -128,7 +120,7 @@ def load_bundle(path,setup, *, keep_compatible=False):
 
 def write_plate_plot(path, plate, points, curve):
     """Write a per-plate SVG showing accepted camera summaries and its interpolation."""
-    colour='#17823b' if plate=='thin' else '#1769aa'
+    colour='#17823b'
     observed=[p for p in points if p.get('plate')==plate and p.get('role') in ('calibration','validation')
               and p.get('mean_angle_deg') is not None and p.get('reference_speed_m_s') is not None]
     xs=list(curve.angles)+[float(p['mean_angle_deg']) for p in observed]
