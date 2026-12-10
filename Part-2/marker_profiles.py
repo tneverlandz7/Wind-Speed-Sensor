@@ -10,6 +10,8 @@ from colour_processing import ColourSettings, analyse_colour, overlay_candidates
 from sensor_io import read_versioned, write_json
 
 ROLES = ('green', 'blue', 'yellow', 'red')
+# Preserve the pivot key in saved setup, tuning and CSV files.
+DISPLAY_COLOURS = {'green': 'green', 'blue': 'blue', 'yellow': 'orange', 'red': 'red'}
 PLATE_ROLES = {'thin': 'green', 'thick': 'blue'}
 
 
@@ -17,7 +19,7 @@ PLATE_ROLES = {'thin': 'green', 'thick': 'blue'}
 class MarkerProfiles:
     green: ColourSettings = field(default_factory=ColourSettings)
     blue: ColourSettings = field(default_factory=lambda: ColourSettings((100, 100, 100), (130, 255, 255)))
-    yellow: ColourSettings = field(default_factory=lambda: ColourSettings((20, 100, 100), (34, 255, 255)))
+    yellow: ColourSettings = field(default_factory=lambda: ColourSettings((11, 100, 100), (24, 255, 255)))
     red: ColourSettings = field(default_factory=lambda: ColourSettings((170, 100, 100), (10, 255, 255)))
     controls: dict | None = None
     frame_duration_us: int = FRAME_DURATION_US
@@ -32,7 +34,7 @@ class MarkerProfiles:
 
 def profiles_from_payload(payload, controls=None):
     if not isinstance(payload, dict) or set(payload) != set(ROLES):
-        raise ValueError('Colour tuning requires green, blue, yellow and red profiles.')
+        raise ValueError('Colour tuning requires profiles for both plates, the pivot and the reference.')
     try:
         return MarkerProfiles(**{role: ColourSettings(**payload[role]) for role in ROLES}, controls=controls)
     except (TypeError, KeyError) as error:
@@ -63,8 +65,9 @@ def save_diagnostics(folder, frame, profiles, active_role, metadata, locked):
     images = {'original.png': frame}
     for role, settings in profiles.roles.items():
         result = analyse_colour(frame, settings)
-        images[f'{role}_mask.png'] = result.mask
-        images[f'{role}_candidates.png'] = overlay_candidates(frame, result)
+        colour = DISPLAY_COLOURS[role]
+        images[f'{colour}_mask.png'] = result.mask
+        images[f'{colour}_candidates.png'] = overlay_candidates(frame, result)
     for name, image in images.items():
         if not cv2.imwrite(str(destination / name), image):
             raise OSError(f'Could not write {name}')

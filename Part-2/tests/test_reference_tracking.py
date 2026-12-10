@@ -14,7 +14,7 @@ from rectangular_marker import learn_marker_template
 
 def assembly():
     frame=np.zeros((320,360,3),np.uint8)
-    cv2.circle(frame,(100,160),9,(0,255,255),-1)
+    cv2.circle(frame,(100,160),9,(0,128,255),-1)
     cv2.circle(frame,(100,40),9,(0,0,255),-1)
     frame[150:171,200:241]=(0,255,0)
     frame[210:231,240:281]=(255,0,0)
@@ -56,6 +56,11 @@ class ReferenceTests(unittest.TestCase):
         observed=api.detect_reference_markers(frame,config)
         self.assertFalse(any(p.valid for p in observed.plates.values()))
         self.assertIn('red',observed.status)
+        frame = assembly()
+        frame[145:175, 85:115] = 0
+        observed = api.detect_reference_markers(frame, config)
+        self.assertFalse(any(p.valid for p in observed.plates.values()))
+        self.assertIn('orange', observed.status)
 
     def test_disabled_role_ignored_and_saved_closing_applied(self):
         api=self.api()

@@ -195,7 +195,7 @@ def render_observation(frame, result, setup, row, message=''):
     if all(point is not None for point in fixed_points):
         pivot_px, reference_px = [tuple(round(v * scale) for v in point) for point in fixed_points]
         cv2.line(view, pivot_px, reference_px, (255, 255, 255), 1)
-    for role,color in (('yellow',(0,255,255)),('red',(0,0,255))):
+    for role,color in (('yellow',(0,128,255)),('red',(0,0,255))):
         point=result.references.get(role,{}).get('centre')
         if point:
             cv2.circle(view,tuple(round(v*scale) for v in point),4,color,-1)
@@ -213,7 +213,7 @@ def render_observation(frame, result, setup, row, message=''):
     heading=np.zeros((130,width,3),np.uint8)
     enabled=setup.get('enabled',{})
     lines=[f"CROPPING {'ON' if setup.get('crop_enabled') else 'OFF'} | ROI x={x} y={y} w={w} h={h}",
-           'YELLOW '+result.references.get('yellow',{}).get('status','--')+' | RED '+result.references.get('red',{}).get('status','--')]
+           'ORANGE PIVOT '+result.references.get('yellow',{}).get('status','--')+' | RED '+result.references.get('red',{}).get('status','--')]
     for plate in ('thin', 'thick'):
         angle = row.get(plate + '_reference_angle_deg')
         deflection = row.get(plate + '_deflection_deg')

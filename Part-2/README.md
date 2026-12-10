@@ -7,7 +7,7 @@ and is intended for higher speeds. Those speed ranges are selected from measured
 reference-sensor data during calibration; they are not inferred from colour or
 from the tunnel fan setting.
 
-The detector finds a yellow marker at the projected shared hinge, a fixed red
+The detector finds an orange marker at the projected shared hinge, a fixed red
 backplate marker, and each enabled moving plate marker. It measures both plates
 independently. A hidden, uncertain, disabled or out-of-calibration plate has no
 speed value; the other plate can still report. A missing fixed reference invalidates
@@ -18,7 +18,7 @@ both plate measurements.
 | File | Purpose |
 | --- | --- |
 | `camera_test.py` | Check the camera and view its live image. |
-| `colour_test.py` | Tune the green, blue, yellow and red colour profiles. |
+| `colour_test.py` | Tune the green, blue, orange and red colour profiles. |
 | `sensor_setup.py` | Learn marker shapes, choose the processing crop, and verify the shared reference and each enabled plate. |
 | `calibrate.py` | Record timestamped camera observations and mark zero, calibration and validation windows. |
 | `calibrate_from_csv.py` | Import the reference sensor CSV, route windows by their measured mean speeds, fit and validate the plate curves, and optionally activate them. |
@@ -94,12 +94,19 @@ python colour_test.py
 ```
 
 Switch through the four roles with **1** green thin plate, **2** blue thick plate,
-**3** yellow shared pivot and **4** red fixed reference. Tune each colour so the
+**3** orange shared pivot and **4** red fixed reference. Tune each colour so the
 intended marker is visible in its mask and competing scene colours are mostly
 black. For the two plate colours, tune against the actual tape/marker attached
 to each plate. Save with **s**; the settings are written to
 `colour_settings.json`. Magenta outlines show raw colour fragments and cyan
 boxes show tentative groups. The tuner labels these as colour candidates.
+
+If switching from yellow tape with existing saved tuning, press **3** and start
+with **H low 11** and **H high 24**. Adjust the sliders until only the orange pivot
+is picked up, then press **s**. Check key **4** to verify the red mask excludes the
+orange pivot. Rerun setup, then recalibrate because the shared tuning is part of
+the saved calibration identity. Existing JSON and CSV files use `yellow` for the
+pivot field name.
 
 The saved tuning includes the camera exposure, analogue gain and white-balance
 gains read from the camera. Setup reuses these values. If you want to lock the
@@ -130,10 +137,10 @@ set `enabled.thin` to `true` and `enabled.thick` to `false`.
 
 Setup requires a stable, locked camera image. It then:
 
-1. Checks the full frame for complete, unambiguous yellow and red references
+1. Checks the full frame for a complete, unambiguous orange pivot and red reference
    over five seconds. Keep them unobstructed and at least 50 native pixels apart.
 2. Lets you select whether cropping is enabled. If enabled, draw a fixed crop
-   containing the yellow pivot, red reference and the complete movement of
+   containing the orange pivot, red reference and the complete movement of
    both plate markers, with margin. Cropping only limits where pixels are
    processed; it does not move to follow the plate or reconstruct a marker
    cut off by the crop.
@@ -157,7 +164,7 @@ enabled templates. If you enable a plate whose template has never been learned,
 rerun setup so that plate can start reporting.
 
 The image view draws colour matches in magenta, the accepted plate marker and
-its hinge line in green/blue, the shared pivot in yellow, the fixed reference
+its hinge line in green/blue, the shared pivot in orange, the fixed reference
 in red, a white line between the fixed markers, and the crop boundary.
 An amber box identifies a reconstructed rectangle. A repaired narrow seam uses the direct full
 rectangle measurement. If one plate partly covers the other, the detector

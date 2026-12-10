@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from colour_processing import colour_masks
-from marker_profiles import PLATE_ROLES, ROLES
+from marker_profiles import DISPLAY_COLOURS, PLATE_ROLES, ROLES
 from rectangular_marker import fit_rectangular_marker, reference_angle
 
 
@@ -82,7 +82,7 @@ def detect_reference_markers(frame, config):
             elif area>0: centre=(moments['m10']/area,moments['m01']/area)
             else: status='empty'
         refs[role]=dict(status=status,centre=centre,area=area)
-        if status!='ok': error=f'{role}: {status}'
+        if status!='ok': error=f'{DISPLAY_COLOURS[role]}: {status}'
     span=None
     if error is None:
         span=math.dist(refs['yellow']['centre'],refs['red']['centre'])
@@ -90,9 +90,9 @@ def detect_reference_markers(frame, config):
         else:
             for role in ('yellow','red'):
                 if role in config.fixed_area_ratios and abs(refs[role]['area']/span**2/config.fixed_area_ratios[role]-1)>.25:
-                    error=f'{role}: reference area changed'
+                    error=f'{DISPLAY_COLOURS[role]}: reference area changed'
                 if config.alignment and math.dist(refs[role]['centre'],config.alignment[role])>max(2,.01*math.dist(config.alignment['yellow'],config.alignment['red'])):
-                    error=f'{role}: camera moved; realign'
+                    error=f'{DISPLAY_COLOURS[role]}: camera moved; realign'
     plates={}
     for plate,role in PLATE_ROLES.items():
         if not config.enabled[plate]: plates[plate]=PlateObservation(status='disabled'); continue

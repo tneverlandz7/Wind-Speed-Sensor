@@ -13,7 +13,7 @@ import numpy as np
 
 from camera_config import frame_duration_us, capture_frame, configure_camera, lock_current_controls
 from colour_processing import ColourSettings, analyse_colour, overlay_candidates
-from marker_profiles import MarkerProfiles, ROLES, load_marker_profiles, save_marker_profiles, save_diagnostics
+from marker_profiles import DISPLAY_COLOURS, MarkerProfiles, ROLES, load_marker_profiles, save_marker_profiles, save_diagnostics
 
 ROOT = Path(__file__).resolve().parent
 PREVIEW = 'Original | HSV mask | Candidates'
@@ -113,7 +113,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
         next_display = 0
         performance = 'Waiting for first performance report'
         print('Wait for exposure/white balance to settle, then tune HSV. H low > high wraps red.')
-        print('1 green/thin | 2 blue/thick | 3 yellow/pivot | 4 red/reference')
+        print('1 green/thin | 2 blue/thick | 3 orange/pivot | 4 red/reference')
         print('q quit | s save ALL roles | p snapshots | l freeze actual controls | a auto')
         while True:
             frame, metadata = capture_frame(camera)
@@ -148,8 +148,9 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
             mode = 'LOCKED' if locked else 'AUTO'
             actual_exposure = metadata.get('ExposureTime', '?')
             actual_gain = metadata.get('AnalogueGain', '?')
+            colour = DISPLAY_COLOURS[active]
             ui.imshow(PREVIEW, build_preview(frame, result,
-                      f'{active.upper()} colour candidates | {mode} Exposure {actual_exposure} us Gain {actual_gain} | {performance}'))
+                      f'{colour.upper()} colour candidates | {mode} Exposure {actual_exposure} us Gain {actual_gain} | {performance}'))
             key = ui.waitKey(1) & 0xFF
             if key == ord('q'):
                 break
@@ -162,7 +163,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                 active = ROLES[key - ord('1')]
                 settings = profiles.roles[active]
                 _show_role_sliders(ui, settings)
-                print(f'Tuning {active}: colour candidates only; templates are learned during setup.')
+                print(f'Tuning {DISPLAY_COLOURS[active]}: colour candidates only; templates are learned during setup.')
             elif key == ord('l'):
                 try:
                     controls = lock_current_controls(camera, metadata)

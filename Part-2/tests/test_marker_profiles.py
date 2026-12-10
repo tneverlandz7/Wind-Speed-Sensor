@@ -63,11 +63,12 @@ class MarkerProfileTests(unittest.TestCase):
         from dataclasses import replace
         from colour_processing import colour_masks
         profiles = api.MarkerProfiles()
-        for hue, owner in [(34, 'yellow'), (35, 'green'), (110, 'blue'), (175, 'red'), (3, 'red')]:
+        for hue, owner in [(10, 'red'), (11, 'yellow'), (16, 'yellow'), (24, 'yellow'),
+                           (30, None), (35, 'green'), (110, 'blue'), (175, 'red'), (3, 'red')]:
             hsv = np.full((40, 60, 3), (hue, 240, 240), np.uint8)
             frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
             hits = [role for role, settings in profiles.roles.items() if colour_masks(frame, settings)[0].any()]
-            self.assertEqual(hits, [owner])
+            self.assertEqual(hits, [] if owner is None else [owner], f'OpenCV hue {hue}')
         frame = np.zeros((60, 80, 3), np.uint8)
         frame[20:40, 20:60] = (0, 255, 0)
         frame[:, 39:41] = 0

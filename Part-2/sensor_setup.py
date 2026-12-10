@@ -9,7 +9,7 @@ import numpy as np
 from camera_config import capture_frame, configure_camera, frame_duration_us, lock_current_controls, require_frame_period
 from colour_processing import colour_masks
 from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, tracking_config
-from marker_profiles import PLATE_ROLES, load_marker_profiles
+from marker_profiles import DISPLAY_COLOURS, PLATE_ROLES, load_marker_profiles
 from rectangular_marker import learn_marker_template, reference_angle
 from reference_config import (build_assembly_profile, compatible_zero_setup_ids,
                               make_reference_setup, project_reference_roi)
@@ -210,19 +210,20 @@ def choose_roi(frame, enabled=True):
 def _fixed_centres(frame, profiles, roi):
     x,y,w,h=roi; found={};areas={}
     for role in ('yellow','red'):
+        colour = DISPLAY_COLOURS[role]
         _,mask=colour_masks(frame[y:y+h,x:x+w],profiles.roles[role])
         contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
         contours=[c for c in contours if cv2.contourArea(c)>=profiles.roles[role].min_area]
-        if len(contours)!=1: raise ValueError(f'Need exactly one clear {role} marker in setup view.')
+        if len(contours)!=1: raise ValueError(f'Need exactly one clear {colour} marker in setup view.')
         cx, cy, cw, ch = cv2.boundingRect(contours[0])
         if cx <= 0 or cy <= 0 or cx + cw >= w or cy + ch >= h:
-            raise ValueError(f'{role} reference touches the image or crop boundary.')
+            raise ValueError(f'{colour} reference touches the image or crop boundary.')
         m=cv2.moments(contours[0])
-        if not m['m00']: raise ValueError(f'{role} marker has no measurable area.')
+        if not m['m00']: raise ValueError(f'{colour} marker has no measurable area.')
         found[role]=(m['m10']/m['m00']+x,m['m01']/m['m00']+y)
         areas[role]=float(m['m00'])
     span=math.dist(found['yellow'],found['red'])
-    if span<50: raise ValueError('Yellow pivot and red reference must be at least 50 pixels apart.')
+    if span<50: raise ValueError('Orange pivot and red reference must be at least 50 pixels apart.')
     return found,{role:area/(span*span) for role,area in areas.items()}
 
 
@@ -238,7 +239,7 @@ def capture_reference_alignment(camera, profiles, frame_size):
 
     samples = capture_stable_angles(camera, observe, 'Keep both fixed markers visible | q cancels')
     valid = [sample for sample in samples if sample is not None]
-    error = 'Need stable, unambiguous yellow and red references for five seconds.'
+    error = 'Need a stable, unambiguous orange pivot and red reference for five seconds.'
     if not valid:
         raise ValueError(error)
     roles = ('yellow', 'red')

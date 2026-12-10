@@ -97,10 +97,10 @@ class ReferenceSetupTests(unittest.TestCase):
 
     def scene(self, duplicate=False):
         frame = np.zeros((220, 260, 3), dtype=np.uint8)
-        cv2.circle(frame, (100, 60), 10, (0, 255, 255), -1)
+        cv2.circle(frame, (100, 60), 10, (0, 128, 255), -1)
         cv2.circle(frame, (100, 160), 10, (0, 0, 255), -1)
         if duplicate:
-            cv2.circle(frame, (210, 60), 10, (0, 255, 255), -1)
+            cv2.circle(frame, (210, 60), 10, (0, 128, 255), -1)
         return frame
 
     def test_fixed_reference_centres_and_area_ratios_share_one_clear_frame(self):
@@ -111,7 +111,7 @@ class ReferenceSetupTests(unittest.TestCase):
         self.assertAlmostEqual(ratios['yellow'], ratios['red'])
 
     def test_setup_refuses_ambiguous_fixed_references(self):
-        with self.assertRaisesRegex(ValueError, 'yellow'):
+        with self.assertRaisesRegex(ValueError, 'orange'):
             _fixed_centres(self.scene(duplicate=True), MarkerProfiles(), (0, 0, 260, 220))
 
     def test_initial_policy_requires_an_explicit_crossover_and_boundary_owner(self):

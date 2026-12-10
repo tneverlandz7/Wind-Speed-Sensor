@@ -30,7 +30,7 @@ def build_assembly_profile(profiles, templates, fixed_area_ratios, frame_size=FR
     if not templates or set(templates) - set(PLATE_ROLES):
         raise ValueError('Learn a complete moving-marker template for at least one plate.')
     if set(fixed_area_ratios) != {'yellow', 'red'}:
-        raise ValueError('Learn yellow and red fixed-reference geometry.')
+        raise ValueError('Learn the orange pivot and red reference geometry.')
     roles = profiles.payload()
     fixed = {key: finite(value, f'{key} area ratio') for key, value in fixed_area_ratios.items()}
     if any(value <= 0 for value in fixed.values()):
