@@ -27,6 +27,20 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_rejected_box_reports_size_or_pivot_distance(self):
+        api = self.api()
+        mask, pivot, reference = scene()
+        roi = (0, 0, 360, 320)
+        template = api.learn_marker_template(mask, pivot, reference)
+        too_wide = np.zeros_like(mask)
+        too_wide[140:181, 200:241] = 255
+        too_far = np.roll(mask, 12, axis=1)
+        for image, reason in ((too_wide, 'Box size'), (too_far, 'Pivot distance')):
+            with self.subTest(reason=reason):
+                fit = api.fit_rectangular_marker(image, image, pivot, reference, template, roi)
+                self.assertFalse(fit.valid)
+                self.assertIn(reason, fit.box_rejection)
+
     def test_box_accepts_larger_size_variations_on_a_complete_diagonal_strip(self):
         api = self.api()
         pivot, reference = (145, 175), (145, 40)

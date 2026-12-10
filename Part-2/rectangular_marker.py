@@ -29,6 +29,7 @@ class MarkerFit:
     centre_span_px: float | None = None
     boundary_residual_px: float | None = None
     angle_deg: float | None = None
+    box_rejection: str | None = None
 
 
 def wrap(angle):
@@ -197,6 +198,7 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         len(group) == 1 and cv2.contourArea(group[0]) >= min_support * expected_area
         for group in groups
     ) == 1
+    box_rejection = None if single_visible_marker or not groups else 'Box needs one substantial green region.'
     # This mask is a grouping selector, not extra closing; raw evidence is intact.
     candidates = []
     clipped = False
@@ -268,7 +270,7 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
     def score_visible_box(raw_group, origin):
         contours, _ = cv2.findContours(raw_group, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if len(contours) != 1:
-            return None
+            return None, 'Box needs one connected region in the raw mask.'
         contour = contours[0]
         rect = cv2.minAreaRect(contour)
         observed_width, observed_length = sorted(rect[1])
@@ -279,7 +281,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         # Allow a much wider silhouette, but a shortened strip may have a
         # hidden end and an incorrect box centre.
         if not min_width <= observed_width <= max_width or not expected_length - 2 <= observed_length <= max_length:
-            return None
+            return None, (f'Box size {observed_width:.1f} x {observed_length:.1f} px. '
+                          f'Allowed width {min_width:.1f}-{max_width:.1f}, '
+                          f'length {expected_length - 2:.1f}-{max_length:.1f} px.')
 
         # Use the same bounding box as the colour preview. The rotated box
         # checks the silhouette without requiring four exact raster corners.
@@ -289,22 +293,24 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         moments = cv2.moments(raw_group, binaryImage=True)
         centroid = np.array((moments['m10'], moments['m01'])) / moments['m00']
         if np.linalg.norm(centroid - local_centre) > 1.5:
-            return None
+            return None, 'The green pixels are uneven around the box centre.'
         centre = local_centre + origin
-        if abs(np.linalg.norm(centre - y) - radius) > 2:
-            return None
+        observed_radius = np.linalg.norm(centre - y)
+        if abs(observed_radius - radius) > 2:
+            return None, (f'Pivot distance {observed_radius:.1f} px. '
+                          f'Expected {radius:.1f} px within 2 px.')
         angle = sweep_centre + wrap(reference_angle(y, r, centre) - sweep_centre)
         if not low <= angle <= high:
-            return None
+            return None, f'Angle {wrap(angle):.1f} deg is outside the saved sweep.'
 
         observed_box = cv2.boxPoints(rect).astype(float)
         agreement = _mask_agreement(raw_group, observed_box)
         if agreement < VISIBLE_BOX_MIN_FILL:
-            return None
+            return None, f'Box overlap {agreement:.0%}. Need at least {VISIBLE_BOX_MIN_FILL:.0%}.'
         world_box = observed_box + origin
         if (world_box[:, 0].min() <= x or world_box[:, 1].min() <= top
                 or world_box[:, 0].max() >= x + w - 1 or world_box[:, 1].max() >= top + h - 1):
-            return None
+            return None, 'The rotated box reaches the image or crop boundary.'
         residuals = []
         for start, end in zip(world_box, np.roll(world_box, -1, axis=0)):
             count = max(3, math.ceil(np.linalg.norm(end - start)))
@@ -312,9 +318,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
             residuals.extend(distances[edge[:, 1], edge[:, 0]])
         residual = float(np.median(residuals))
         if residual > max_residual:
-            return None
+            return None, f'Box edge differs from the observed outline by {residual:.1f} px.'
         cost = 1 - agreement + residual / 2
-        return (cost, angle, corners + origin, agreement, residual, cost, agreement, (True,) * 4)
+        return (cost, angle, corners + origin, agreement, residual, cost, agreement, (True,) * 4), None
 
     def score_learned_outline(raw_group, origin):
         contours, _ = cv2.findContours(raw_group, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -440,7 +446,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
                     candidates.append((outline, fragments, len(pixels), 'outline'))
                     continue
             if single_visible_marker:
-                visible_box = score_visible_box(raw_group, (gx, gy))
+                visible_box, rejection = score_visible_box(raw_group, (gx, gy))
+                if cv2.contourArea(fragments[0]) >= min_support * expected_area:
+                    box_rejection = rejection
                 if visible_box is not None:
                     candidates.append((visible_box, fragments, len(pixels), 'box'))
                     continue
@@ -474,13 +482,14 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
                     for edge in (0, 1)
                 )
                 if swapped_ends and abs(wrap(match[1] - best_match[1])) > 1:
-                    return MarkerFit(status='ambiguous partial/group')
+                    return MarkerFit(status='ambiguous partial/group', box_rejection=box_rejection)
             candidates.extend((a,fragments,len(pixels),'partial') for a in plausible)
     if not candidates:
         quadrilateral = fit_visible_quadrilateral()
         if quadrilateral is not None:
             return quadrilateral
-        return MarkerFit(status='crop boundary' if clipped else ('partial_uncertain' if groups else 'not_visible'))
+        return MarkerFit(status='crop boundary' if clipped else ('partial_uncertain' if groups else 'not_visible'),
+                         box_rejection=box_rejection)
     # Rank nearby alternatives using distributed boundary support. A separate
     # group that passes the original score still competes, even if it exposes
     # fewer edges than a full marker elsewhere on the sweep.
@@ -493,7 +502,7 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         if (match[5] <= best[0][5] + .1
                 and supporting.isdisjoint(id(piece) for piece in fragments)
                 and np.linalg.norm(match[2].mean(axis=0) - best_centre) > marker_extent):
-            return MarkerFit(status='ambiguous partial/group')
+            return MarkerFit(status='ambiguous partial/group', box_rejection=box_rejection)
     best_cost = best[0][0]
     candidates = [candidate for candidate in candidates if candidate[0][0] <= best_cost + .1]
     angles=[a[0][1] for a in candidates]
@@ -506,7 +515,7 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         quadrilateral = fit_visible_quadrilateral(angles)
         if quadrilateral is not None:
             return quadrilateral
-        return MarkerFit(status='ambiguous partial/group')
+        return MarkerFit(status='ambiguous partial/group', box_rejection=box_rejection)
     # Once the remaining fits agree on centre and angle, prefer visible full
     # geometry over a reconstruction from only one of its fragments.
     match,fragments,area,source=min(candidates,key=lambda a:(a[3]=='partial', a[0][0]))

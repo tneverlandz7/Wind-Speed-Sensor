@@ -179,6 +179,8 @@ The fit allows the observed strip to be up to 40% narrower, 80% wider or
 30% longer than learned, with small pixel allowances for narrow tape. It
 allows only two pixels of shortening to guard against a hidden end. The
 preview labels this fit `box`.
+When no fit is accepted, the preview can show why the direct box was rejected,
+including its measured dimensions or distance from the pivot.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.
