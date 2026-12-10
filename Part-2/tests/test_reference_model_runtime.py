@@ -55,6 +55,15 @@ class ReferenceModelRuntimeTests(unittest.TestCase):
             self.assertEqual(result['thick_model_status'], expected)
             self.assertEqual(result['thick_wind_speed_m_s'], 5.5 if expected == 'ok' else None)
 
+    def test_live_zero_accepts_a_steady_offset_up_to_five_degrees(self):
+        model = curve('thick', 0, 4)
+        for offset, std, expected in [(5, .5, True), (-5, .5, True), (5.01, .5, False), (4, 1.01, False)]:
+            with self.subTest(offset=offset, std=std):
+                evidence = dict(setup_id='same', mean_angle_deg=offset, valid_count=30,
+                                valid_fraction=1, std_angle_deg=std)
+                setup = dict(setup_id='same', zero_checks={'thick': evidence})
+                self.assertEqual(check_session_zero(setup, {}, model), expected)
+
 
 if __name__ == '__main__':
     unittest.main()

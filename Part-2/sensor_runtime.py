@@ -67,7 +67,7 @@ def check_session_zero(setup, bundle, curve):
         and type(fraction) in (int, float) and .9 <= fraction <= 1
         and type(std) in (int, float) and 0 <= std <= 1
         and type(angle) in (int, float) and math.isfinite(angle)
-        and abs(angular_difference(angle, curve.baseline_angle)) <= 1
+        and abs(angular_difference(angle, curve.baseline_angle)) <= 5
     )
 
 

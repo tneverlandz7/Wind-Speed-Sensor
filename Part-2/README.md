@@ -298,8 +298,9 @@ in the preview or **Ctrl+C** in the terminal to stop. Runs are saved under
 `sensor_runs/`.
 
 If the active alignment needs a zero check, turn airflow off, wait for the
-plate to settle, then press **z** in the preview. A passing check allows reuse
-of the compatible curve and is saved with the run. Headless runs can still
+plate to settle, then press **z** in the preview. The mean resting angle must
+be within 5° of the calibrated zero, with a standard deviation of at most 1°.
+A passing check allows reuse of the compatible curve and is saved with the run. Headless runs can still
 record angles while waiting for matching zero evidence. `sensor_setup.json`
 remains the original geometry. If the viewing angle changed substantially,
 verify the curve with the reference sensor because the two fixed markers
