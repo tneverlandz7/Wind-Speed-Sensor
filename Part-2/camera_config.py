@@ -11,9 +11,16 @@ FRAME_DURATION_US = int(1_000_000 / TARGET_FPS)
 FLICKER_50HZ = os.environ.get('WIND_SENSOR_FLICKER_50HZ') == '1'
 FLICKER_EXPOSURE_US = 10_000
 FLICKER_FRAME_DURATION_US = 12_500
+LONG_EXPOSURE = os.environ.get('WIND_SENSOR_LONG_EXPOSURE') == '1'
+LONG_EXPOSURE_FRAME_DURATION_US = 25_000
+SUPPORTED_FRAME_DURATIONS_US = (
+    FRAME_DURATION_US, FLICKER_FRAME_DURATION_US, LONG_EXPOSURE_FRAME_DURATION_US,
+)
 
 
 def frame_duration_us():
+    if LONG_EXPOSURE:
+        return LONG_EXPOSURE_FRAME_DURATION_US
     return FLICKER_FRAME_DURATION_US if FLICKER_50HZ else FRAME_DURATION_US
 
 
@@ -21,7 +28,8 @@ def require_frame_period(saved_period):
     if saved_period != frame_duration_us():
         raise ValueError(
             f'Saved camera frame period is {saved_period} us, but this run uses '
-            f'{frame_duration_us()} us. Match WIND_SENSOR_FLICKER_50HZ to the saved '
+            f'{frame_duration_us()} us. Match WIND_SENSOR_FLICKER_50HZ and '
+            'WIND_SENSOR_LONG_EXPOSURE to the saved '
             'setup, or save new colour tuning and rerun setup.'
         )
 

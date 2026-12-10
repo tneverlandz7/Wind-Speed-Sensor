@@ -5,7 +5,7 @@ import tempfile
 
 import cv2
 
-from camera_config import FRAME_DURATION_US, FLICKER_FRAME_DURATION_US, camera_controls_from_metadata, frame_duration_us
+from camera_config import FRAME_DURATION_US, SUPPORTED_FRAME_DURATIONS_US, camera_controls_from_metadata, frame_duration_us
 from colour_processing import ColourSettings, analyse_colour, overlay_candidates
 from sensor_io import read_versioned, write_json
 
@@ -50,7 +50,7 @@ def save_marker_profiles(path, profiles, metadata, locked):
 def load_marker_profiles(path):
     payload = read_versioned(path)
     period = payload.get('frame_duration_us', FRAME_DURATION_US)
-    if type(period) is not int or period not in (FRAME_DURATION_US, FLICKER_FRAME_DURATION_US):
+    if type(period) is not int or period not in SUPPORTED_FRAME_DURATIONS_US:
         raise ValueError('Colour tuning has an unsupported camera frame period. Save tuning again.')
     controls = camera_controls_from_metadata(payload.get('controls'), max_frame_duration_us=period)
     profiles = profiles_from_payload(payload.get('roles'), controls)

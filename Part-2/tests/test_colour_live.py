@@ -18,6 +18,7 @@ class FakeUI:
     def __init__(self, keys):
         self.keys = iter(keys)
         self.sliders = {}
+        self.slider_maxima = {}
         self.closed = False
         self.shown = []
 
@@ -26,6 +27,7 @@ class FakeUI:
 
     def createTrackbar(self, name, window, value, maximum, callback):
         self.sliders[name] = value
+        self.slider_maxima[name] = maximum
 
     def setTrackbarPos(self, name, window, value):
         self.sliders[name] = value
@@ -93,7 +95,7 @@ class LiveTests(unittest.TestCase):
             make_array = request.make_array
             def array(stream):
                 image = make_array(stream)
-                image[45, 30:40] = 0
+                image[39:51, 30:40] = 0
                 return image
             request.make_array = array
             return request
@@ -101,14 +103,15 @@ class LiveTests(unittest.TestCase):
         ui = FakeUI([-1, ord('s'), ord('p'), ord('q')])
         original_wait = ui.waitKey
         def wait(delay):
-            ui.sliders['Gap close'] = 1
+            ui.sliders['Gap close'] = 6
             return original_wait(delay)
         ui.waitKey = wait
         ticks = iter(i * .05 for i in range(100))
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder)
             run_colour_test(camera, root / 'settings.json', root / 'snapshots', ui=ui, clock=lambda: next(ticks))
-            self.assertEqual(load_marker_profiles(root / 'settings.json').green.close_gap, 1)
+            self.assertGreaterEqual(ui.slider_maxima['Gap close'], 6)
+            self.assertEqual(load_marker_profiles(root / 'settings.json').green.close_gap, 6)
             snapshot = next((root / 'snapshots').iterdir())
             self.assertEqual(cv2.imread(str(snapshot / 'green_mask.png'), 0)[45, 35], 255)
             np.testing.assert_array_equal(cv2.imread(str(snapshot / 'original.png'))[45, 35], [0, 0, 0])

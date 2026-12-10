@@ -13,6 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 class MarkerProfileTests(unittest.TestCase):
+    def test_long_exposure_tuning_loads_for_reuse_in_setup(self):
+        api = self.api()
+        metadata = dict(ExposureTime=20000, AnalogueGain=1, ColourGains=(1, 1))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.json'
+            with patch('camera_config.LONG_EXPOSURE', True, create=True):
+                api.save_marker_profiles(path, api.MarkerProfiles(), metadata, True)
+            profiles = api.load_marker_profiles(path)
+        self.assertEqual(profiles.frame_duration_us, 25000)
+        self.assertEqual(profiles.controls['ExposureTime'], 20000)
+
     def test_trial_tuning_records_period_and_can_be_opened_for_retuning_at_120fps(self):
         api = self.api()
         with tempfile.TemporaryDirectory() as folder:

@@ -95,10 +95,10 @@ def begin_setup_preview(camera, tuning_path):
     return saved
 
 
-def angle_statistics(angles, total_samples):
+def angle_statistics(angles, total_samples, *, min_valid_fraction=0.9):
     rows = [dict(raw_angle_deg=angle, angle_deg=angle, status='ok') for angle in angles]
     rows.extend(dict(status='not_visible') for _ in range(total_samples - len(rows)))
-    return summarise_observations(rows)
+    return summarise_observations(rows, min_valid_fraction=min_valid_fraction)
 
 
 def validate_template_stability(angles, total_samples):
@@ -237,9 +237,14 @@ def capture_reference_alignment(camera, profiles, frame_size):
         except ValueError:
             return None
 
-    samples = capture_stable_angles(camera, observe, 'Keep both fixed markers visible | q cancels')
+    duration = 2.0
+    samples = capture_stable_angles(
+        camera, observe, f'Keep both fixed markers visible for {duration:g} s | q cancels',
+        duration=duration,
+    )
     valid = [sample for sample in samples if sample is not None]
-    error = 'Need a stable, unambiguous orange pivot and red reference for five seconds.'
+    error = (f'Need a stable, unambiguous orange pivot and red reference for {duration:g} seconds. '
+             f'Found both markers in {len(valid)}/{len(samples)} frames before stability checks.')
     if not valid:
         raise ValueError(error)
     roles = ('yellow', 'red')
@@ -253,7 +258,8 @@ def capture_reference_alignment(camera, profiles, frame_size):
         if all(math.dist(found[role], refs[role]) <= tolerance
                and .75 <= area[role] / ratios[role] <= 1.25 for role in roles)
     ]
-    if span < 50 or not validate_template_stability(angles, len(samples)):
+    stats = angle_statistics(angles, len(samples), min_valid_fraction=0.75)
+    if span < 50 or not stats['quality_ok']:
         raise ValueError(error)
     return refs, ratios
 

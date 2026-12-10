@@ -23,6 +23,14 @@ class Camera:
 
 
 class CameraTests(unittest.TestCase):
+    def test_long_exposure_mode_uses_40fps_and_allows_a_20ms_exposure(self):
+        camera = Camera()
+        metadata = {'ExposureTime': 20000, 'AnalogueGain': 1, 'ColourGains': (1, 1)}
+        with patch('camera_config.LONG_EXPOSURE', True, create=True):
+            configure_camera(camera)
+            self.assertEqual(camera.config['controls']['FrameDurationLimits'], (25000, 25000))
+            self.assertEqual(camera_controls_from_metadata(metadata)['ExposureTime'], 20000)
+
     def test_exposure_validation_uses_trial_frame_time(self):
         metadata = {'ExposureTime': 10000, 'AnalogueGain': 1, 'ColourGains': (1, 1)}
         with self.assertRaises(ValueError):

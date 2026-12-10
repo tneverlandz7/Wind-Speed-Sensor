@@ -85,6 +85,20 @@ checks the frame period before recording or measuring. Use
 `unset WIND_SENSOR_FLICKER_50HZ` to return to the 120 fps mode. If you switch
 modes after saving tuning, save tuning again in the selected mode before setup.
 
+To try a longer exposure, start the tuner at **40 fps**:
+
+```bash
+WIND_SENSOR_LONG_EXPOSURE=1 python colour_test.py
+```
+
+Press **l** in the preview, set **Exposure us** to **20000**, and check the
+actual exposure shown on screen. Check the mask while moving the plate too,
+since the longer exposure can blur the marker. To save and use this mode,
+run with `export WIND_SENSOR_LONG_EXPOSURE=1` in the terminal you use for
+tuning, setup, calibration and measurement. Save tuning after the exposure
+settles, then rerun setup and calibration with the new camera settings.
+`unset WIND_SENSOR_LONG_EXPOSURE` returns to the previous frame-rate selection.
+
 ## 1. Tune all four colours
 
 With the intended lighting and camera position, run:
@@ -100,6 +114,9 @@ black. For the two plate colours, tune against the actual tape/marker attached
 to each plate. Save with **s**; the settings are written to
 `colour_settings.json`. Magenta outlines show raw colour fragments and cyan
 boxes show tentative groups. The tuner labels these as colour candidates.
+The group count tracks clusters of nearby fragments in the raw mask. It can
+change while the processed mask continues to show one candidate. Check that
+the green outline stays on the intended marker and its centre stays steady.
 
 If switching from yellow tape with existing saved tuning, press **3** and start
 with **H low 11** and **H high 24**. Adjust the sliders until only the orange pivot
@@ -114,12 +131,11 @@ current automatic camera settings in `colour_test.py`, press **l** in the video
 window. **a** restores automatic exposure and white balance. HSV edits apply
 immediately; saving persists them for the next program run.
 
-The smallest useful **Gap close** setting can join a narrow seam in one marker.
-Closing is applied once to the detection mask, while the raw colour mask is
-kept for geometric checks. Do not increase closing so far that it joins
-separate objects. If the clear support splits the marker, tune closing while
-the marker is at that support edge and check that the detector follows its
-centre continuously.
+**Gap close** has a range of **0–12** and is saved per colour. Increase it
+while the marker is at the clear support edge until nearby fragments form one
+green candidate box that follows the marker. Use the lowest setting that
+closes the seam without including other objects. The raw colour mask is kept
+for the geometry checks.
 
 ## 2. Create or repeat the sensor setup
 
@@ -138,7 +154,9 @@ set `enabled.thin` to `true` and `enabled.thick` to `false`.
 Setup requires a stable, locked camera image. It then:
 
 1. Checks the full frame for a complete, unambiguous orange pivot and red reference
-   over five seconds. Keep them unobstructed and at least 50 native pixels apart.
+   over two seconds. Keep them unobstructed and at least 50 native pixels apart.
+   The check requires at least 30 stable frames and 75% of the sampled frames
+   to pass.
 2. Lets you select whether cropping is enabled. If enabled, draw a fixed crop
    containing the orange pivot, red reference and the complete movement of
    both plate markers, with margin. Cropping only limits where pixels are

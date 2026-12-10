@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from camera_config import frame_duration_us, capture_frame, configure_camera, lock_current_controls
-from colour_processing import ColourSettings, analyse_colour, overlay_candidates
+from colour_processing import MAX_CLOSE_GAP, ColourSettings, analyse_colour, overlay_candidates
 from marker_profiles import DISPLAY_COLOURS, MarkerProfiles, ROLES, load_marker_profiles, save_marker_profiles, save_diagnostics
 
 ROOT = Path(__file__).resolve().parent
@@ -21,7 +21,7 @@ CONTROLS = 'Colour controls'
 PREVIEW_FPS = 30
 SLIDERS = [('H low', 179), ('S low', 255), ('V low', 255),
            ('H high', 179), ('S high', 255), ('V high', 255),
-           ('Min area', 100000), ('Cleanup', 1), ('Gap close', 5),
+           ('Min area', 100000), ('Cleanup', 1), ('Gap close', MAX_CLOSE_GAP),
            ('Exposure us', frame_duration_us()), ('Gain x10', 160)]
 
 

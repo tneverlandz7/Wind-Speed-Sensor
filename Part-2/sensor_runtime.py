@@ -232,7 +232,7 @@ def render_observation(frame, result, setup, row, message=''):
 
 
 
-def summarise_observations(rows, min_samples=30):
+def summarise_observations(rows, min_samples=30, *, min_valid_fraction=0.9):
     valid = [r for r in rows if r['status'] == 'ok' and r['raw_angle_deg'] is not None]
     values = [r['angle_deg'] if r['angle_deg'] is not None else r['raw_angle_deg'] for r in valid]
     # Centre around the first sample to avoid a false 358-degree swing at +/-180.
@@ -244,7 +244,7 @@ def summarise_observations(rows, min_samples=30):
     else:
         mean = std = None
     fraction = len(valid) / max(len(rows), 1)
-    quality = len(valid) >= min_samples and fraction >= 0.9 and std is not None and std <= 1
+    quality = len(valid) >= min_samples and fraction >= min_valid_fraction and std is not None and std <= 1
     return {'sample_count': len(rows), 'valid_count': len(valid), 'valid_fraction': fraction,
             'mean_angle_deg': mean, 'std_angle_deg': std, 'quality_ok': quality,
             'skipped_frames': sum(r.get('skipped_frames', 0) for r in rows)}

@@ -52,7 +52,7 @@ class ReferenceSetupTests(unittest.TestCase):
 
         sweep = [scene_at(degrees) for degrees in (0, -5, -10, -15, -20, -20, -20)]
         frames = iter([base, base, *sweep])
-        def stationary_batch(camera, observe, title):
+        def stationary_batch(camera, observe, title, duration=5.0):
             return [observe(base) for _ in range(30)]
         controls = {'ExposureTime': 1000, 'AnalogueGain': 1., 'ColourGains': (1.2, 1.4)}
         with tempfile.TemporaryDirectory() as folder:
@@ -121,13 +121,17 @@ class ReferenceSetupTests(unittest.TestCase):
 
     def test_fixed_references_require_a_stable_unambiguous_full_frame_batch(self):
         def capture(frames):
-            def batch(camera, observe, title):
+            def batch(camera, observe, title, duration=5.0):
+                self.assertEqual(duration, 2.0)
                 return [observe(frame) for frame in frames]
             with patch('sensor_setup.capture_stable_angles', side_effect=batch):
                 return capture_reference_alignment(None, MarkerProfiles(), (260, 220))
 
         scene = self.scene()
         self.assertEqual(capture([scene]*30)[0]['yellow'], (100, 60))
+        self.assertEqual(capture([scene]*30 + [self.scene(duplicate=True)]*10)[0]['red'], (100, 160))
+        with self.assertRaisesRegex(ValueError, 'stable'):
+            capture([scene]*30 + [self.scene(duplicate=True)]*11)
         with self.assertRaisesRegex(ValueError, 'stable'):
             capture([scene]*29 + [self.scene(duplicate=True)]*6)
         with self.assertRaisesRegex(ValueError, 'stable'):

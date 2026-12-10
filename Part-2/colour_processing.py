@@ -8,6 +8,7 @@ import numpy as np
 
 DEFAULT_LOWER_HSV = (35, 100, 100)
 DEFAULT_UPPER_HSV = (85, 255, 255)
+MAX_CLOSE_GAP = 12
 
 
 @dataclass(frozen=True)
@@ -32,8 +33,8 @@ class ColourSettings:
             raise ValueError('min_area must be an integer from 1 to 100000.')
         if type(self.cleanup) is not bool:
             raise ValueError('cleanup must be true or false.')
-        if type(self.close_gap) is not int or not 0 <= self.close_gap <= 5:
-            raise ValueError('close_gap must be an integer radius from 0 to 5.')
+        if type(self.close_gap) is not int or not 0 <= self.close_gap <= MAX_CLOSE_GAP:
+            raise ValueError(f'close_gap must be an integer radius from 0 to {MAX_CLOSE_GAP}.')
 
 
 @dataclass
