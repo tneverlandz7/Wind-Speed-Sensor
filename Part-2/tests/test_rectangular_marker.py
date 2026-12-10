@@ -27,6 +27,42 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_learned_outline_resolves_tapered_strip_without_accepting_its_cut_end(self):
+        api = self.api()
+        mask = np.zeros((320, 360), np.uint8)
+        outline = np.array([[212, 120], [225, 120], [227, 200], [210, 200]])
+        cv2.fillConvexPoly(mask, outline, 255)
+        pivot, reference = (100, 160), (100, 40)
+        roi = (0, 0, 360, 320)
+        template = api.learn_marker_template(mask, pivot, reference)
+
+        for rotation in (0, -35):
+            with self.subTest(rotation=rotation):
+                frame = np.zeros_like(mask)
+                transform = cv2.getRotationMatrix2D(pivot, rotation, 1)
+                rotated = np.rint(cv2.transform(outline[None].astype(float), transform)[0]).astype(np.int32)
+                cv2.fillConvexPoly(frame, rotated, 255)
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+                self.assertTrue(fit.valid, fit.status)
+                self.assertEqual(fit.source, 'outline')
+                self.assertAlmostEqual(fit.angle_deg, -90 + rotation, delta=1)
+
+        for delta in ([[0, 0], [1, 0], [0, 0], [0, 0]], [[1, 0], [0, -1], [0, 0], [0, 0]],
+                      [[0, 0], [0, 0], [-1, 0], [0, -1]]):
+            with self.subTest(delta=delta):
+                frame = np.zeros_like(mask)
+                cv2.fillConvexPoly(frame, outline + delta, 255)
+                frame[36:40, 240:244] = 255
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+                self.assertTrue(fit.valid, fit.status)
+                self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+
+        mask[120:135] = 0
+        fit = api.fit_rectangular_marker(mask, mask, pivot, reference, template, roi)
+        self.assertNotEqual(fit.source, 'outline')
+        if fit.valid:
+            self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+
     def test_template_accepts_a_slightly_tapered_visible_strip(self):
         api = self.api()
         mask = np.zeros((320, 360), np.uint8)

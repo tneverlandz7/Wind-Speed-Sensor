@@ -153,7 +153,8 @@ marker colour. Setup then:
    keeps compatible saved limits or uses the default full angle search.
 
 Setup can reuse the marker template when its tuning, camera controls and
-fixed-reference settings match. Choose to relearn it if the tape changed.
+fixed-reference settings match. Choose to relearn it if the tape changed or
+if an older template intermittently loses the centre of a visible tapered strip.
 
 The sweep-verification view draws colour matches in magenta, the accepted plate marker and
 its hinge line in green, the shared pivot in orange, the fixed reference
@@ -167,6 +168,10 @@ an angle, the detector can use its four visible corners. It takes their
 diagonal intersection as the centre after checking the outline against the
 learned marker size, pivot distance, and any saved angle limits. The preview
 and logs label this fit `quadrilateral`.
+For a tapered strip, setup can also store the outline of the fully visible
+marker. Live tracking labels a successful match to that learned shape
+`outline`. This fit checks that the observed pixels still support the whole
+outline before reporting an angle.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.

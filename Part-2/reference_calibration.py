@@ -224,7 +224,7 @@ def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capt
             if selected is None: reasons.append('reference speed must be above 0 and at most 10 m/s')
         summary['selected_plate']=selected
         for plate in ('thick',):
-            for source in ('full', 'split', 'partial', 'quadrilateral'):
+            for source in ('full', 'split', 'outline', 'partial', 'quadrilateral'):
                 summary[f'{plate}_{source}_fraction'] = sum(
                     row.get('sources', {}).get(plate) == source for row in raw
                 ) / max(len(raw), 1)

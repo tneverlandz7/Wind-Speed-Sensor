@@ -59,6 +59,14 @@ def _rectangle_after_edge_cleanup(mask, *, min_fill=.9):
     return _template_rectangle(contours[0], min_fill=min_fill) if len(contours) == 1 else None
 
 
+def _four_corner_outline(contour):
+    epsilon = min(2., .015 * cv2.arcLength(contour, True))
+    polygon = cv2.approxPolyDP(contour, epsilon, True)
+    if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+        return None
+    return polygon.reshape(4, 2)
+
+
 def learn_marker_template(full_mask, pivot_xy, red_xy):
     contours, _ = cv2.findContours(full_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     contours = [c for c in contours if cv2.contourArea(c) >= 4]
@@ -78,8 +86,13 @@ def learn_marker_template(full_mask, pivot_xy, red_xy):
     radial = (centre-y) / radius
     basis = np.column_stack((radial, (-radial[1], radial[0])))
     corners = (cv2.boxPoints(rect).astype(float)-y) @ basis / span
-    return dict(corners=corners.tolist(), radius_ratio=float(radius/span),
-                area_ratio=float(np.prod(rect[1])/span**2), sweep_deg=[-180.,180.])
+    template = dict(corners=corners.tolist(), radius_ratio=float(radius/span),
+                    area_ratio=float(np.prod(rect[1])/span**2), sweep_deg=[-180.,180.])
+    if cv2.contourArea(contours[0]) < .9 * np.prod(rect[1]):
+        outline = _four_corner_outline(contours[0])
+        if outline is not None:
+            template['visible_outline'] = ((outline - y) @ basis / span).tolist()
+    return template
 
 
 def projected_corners(template, yellow, red, angle):
@@ -232,6 +245,52 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         full = score(angle, pixels) if low <= angle <= high else None
         return full if full is not None and full[3] >= .9 else None
 
+    def score_learned_outline(raw_group, origin):
+        contours, _ = cv2.findContours(raw_group, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if len(contours) != 1:
+            return None
+        observed = _four_corner_outline(contours[0])
+        if observed is None:
+            return None
+        observed = observed + origin
+        shape = {'corners': template['visible_outline']}
+        seed = reference_angle(y, r, cv2.minAreaRect(observed.astype(np.float32))[0])
+        guess = projected_corners(shape, y, r, seed)
+        closest = np.argmin(np.linalg.norm(guess[:, None] - observed[None, :], axis=2), axis=1)
+        if len(set(closest)) != 4:
+            return None
+        observed = observed[closest]
+
+        u, v = guess - y, observed - y
+        rotation = math.atan2(np.sum(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]), np.sum(u * v))
+        angle = sweep_centre + wrap(seed - math.degrees(rotation) - sweep_centre)
+        if not low <= angle <= high:
+            return None
+        predicted = projected_corners(shape, y, r, angle)
+        errors = np.linalg.norm(predicted - observed, axis=1)
+        if np.max(errors) > max_residual:
+            return None
+        if (predicted[:, 0].min() <= x or predicted[:, 1].min() <= top
+                or predicted[:, 0].max() >= x + w - 1 or predicted[:, 1].max() >= top + h - 1):
+            return None
+
+        # Compare the fitted silhouette with observed pixels, including the
+        # ends of the strip. Close corners alone cannot fill in missing tape.
+        ox, oy = origin
+        gh, gw = raw_group.shape
+        left, upper = np.minimum(np.floor(predicted.min(axis=0)).astype(int), origin)
+        right, lower = np.maximum(np.ceil(predicted.max(axis=0)).astype(int) + 1, (ox + gw, oy + gh))
+        expected = np.zeros((lower - upper, right - left), np.uint8)
+        cv2.fillConvexPoly(expected, np.rint(predicted - (left, upper)).astype(np.int32), 255)
+        overlap = cv2.countNonZero(expected[oy-upper:oy-upper+gh, ox-left:ox-left+gw] & raw_group)
+        union = cv2.countNonZero(expected) + cv2.countNonZero(raw_group) - overlap
+        agreement = overlap / union
+        if agreement < .9:
+            return None
+        residual = float(np.median(errors))
+        cost = 1 - agreement + residual / 2
+        return (cost, angle, project(angle), agreement, residual, cost, agreement, (True,) * 4)
+
     def fit_visible_quadrilateral(rigid_angles=()):
         # Only a single intact-looking silhouette can use its observed corners.
         # Closing may connect pieces, so derive the corners from raw evidence.
@@ -309,6 +368,12 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         if full is not None:
             candidates.append((full,fragments,len(pixels),'full' if len(fragments)==1 else 'split'))
             continue
+        if template.get('visible_outline') and len(fragments) == 1:
+            box = np.s_[gy:gy+gh, gx:gx+gw]
+            outline = score_learned_outline(group_mask[box] & raw_mask[box], (gx, gy))
+            if outline is not None:
+                candidates.append((outline, fragments, len(pixels), 'outline'))
+                continue
         # At coarse angles only test expanded containment. Area, crop, and
         # boundary gates are applied at the refined angle where they are valid.
         extra=2*max(np.linalg.norm(base-y,axis=1))*math.sin(math.radians(.125))
