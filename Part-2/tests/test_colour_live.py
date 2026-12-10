@@ -10,7 +10,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from colour_test import run_colour_test, FrameStats, build_preview
-from colour_processing import ColourSettings, analyse_colour, load_settings
+from colour_processing import ColourSettings, analyse_colour
+from marker_profiles import load_marker_profiles
 
 
 class FakeUI:
@@ -107,9 +108,9 @@ class LiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder)
             run_colour_test(camera, root / 'settings.json', root / 'snapshots', ui=ui, clock=lambda: next(ticks))
-            self.assertEqual(load_settings(root / 'settings.json').close_gap, 1)
+            self.assertEqual(load_marker_profiles(root / 'settings.json').green.close_gap, 1)
             snapshot = next((root / 'snapshots').iterdir())
-            self.assertEqual(cv2.imread(str(snapshot / 'mask.png'), 0)[45, 35], 255)
+            self.assertEqual(cv2.imread(str(snapshot / 'green_mask.png'), 0)[45, 35], 255)
             np.testing.assert_array_equal(cv2.imread(str(snapshot / 'original.png'))[45, 35], [0, 0, 0])
 
     def test_preview_has_three_panels_and_never_modifies_frame(self):
@@ -137,7 +138,7 @@ class LiveTests(unittest.TestCase):
             run_colour_test(camera, Path(folder) / 'settings.json', Path(folder) / 'snapshots',
                             ui=ui, clock=lambda: next(ticks))
             self.assertTrue((Path(folder) / 'settings.json').exists())
-            self.assertEqual(len(list((Path(folder) / 'snapshots').glob('*/mask.png'))), 1)
+            self.assertEqual(len(list((Path(folder) / 'snapshots').glob('*/green_mask.png'))), 1)
         self.assertEqual(camera.frames, 3)
 
     def test_timestamp_gap_and_candidate_rate_are_counted(self):
@@ -157,7 +158,7 @@ class LiveTests(unittest.TestCase):
             settings = Path(folder) / 'colour_settings.json'
             snapshots = Path(folder) / 'snapshots'
             run_colour_test(camera, settings, snapshots, ui=ui, clock=lambda: next(ticks))
-            self.assertEqual(load_settings(settings), ColourSettings())
+            self.assertEqual(load_marker_profiles(settings).green, ColourSettings())
             self.assertEqual(len(list(snapshots.glob('*/original.png'))), 1)
         self.assertTrue(camera.stopped)
         self.assertTrue(ui.closed)
@@ -183,8 +184,8 @@ class LiveTests(unittest.TestCase):
             run_colour_test(camera, path, Path(folder), ui=ui, clock=lambda: next(ticks))
             import json
             saved = json.loads(path.read_text())
-            self.assertEqual(saved['camera_controls']['ExposureTime'], 8155)
-            self.assertEqual(saved['camera_controls']['AnalogueGain'], 1.48)
+            self.assertEqual(saved['controls']['ExposureTime'], 8155)
+            self.assertEqual(saved['controls']['AnalogueGain'], 1.48)
         self.assertEqual(len(camera.controls), 1)  # No unsolicited switch to rounded 1.5x.
         self.assertEqual(camera.controls[0]['ExposureTime'], 8155)
         self.assertEqual(camera.controls[0]['AnalogueGain'], 1.48)
@@ -224,8 +225,8 @@ class LiveTests(unittest.TestCase):
             import json
             saved = json.loads(path.read_text())
         self.assertIn('settling', output.getvalue())
-        self.assertEqual(saved['camera_controls']['ExposureTime'], 4000)
-        self.assertEqual(saved['camera_controls']['AnalogueGain'], 1.48)
+        self.assertEqual(saved['controls']['ExposureTime'], 4000)
+        self.assertEqual(saved['controls']['AnalogueGain'], 1.48)
         self.assertNotIn('AnalogueGain', camera.controls[1])
 
     def test_capture_failure_stops_camera_and_closes_windows(self):

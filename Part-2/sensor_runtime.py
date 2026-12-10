@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import csv
+import math
 from pathlib import Path
 import tempfile
 import time
@@ -12,16 +13,92 @@ import numpy as np
 from camera_config import capture_frame, configure_camera
 from calibration_timing import finite_number
 from colour_test import FrameStats
-from dowel_tracking import detect_dowel
+from reference_tracking import detect_reference_markers
 from sensor_config import tracking_config, write_json
+from reference_config import compatible_zero_setup_ids
+from sensor_io import fingerprint
 
 WINDOW = 'Wind sensor - ROI crop shown in blue'
-CSV_FIELDS = ('sensor_timestamp_ns', 'time_s', 'frame_epoch_s', 'host_epoch_s', 'exposure_us', 'raw_angle_deg', 'angle_deg',
-              'wind_speed_m_s', 'detection_valid', 'status', 'skipped_frames', 'processing_ms')
+FIT_FIELDS = ('observed_area', 'reconstructed_area', 'angle_span_deg', 'centre_span_px', 'boundary_residual_px')
+PLATE_FIELDS = ('centre_x', 'centre_y', 'reference_angle_deg', 'deflection_deg', 'status', 'source', *FIT_FIELDS)
+CSV_FIELDS = (
+    'sensor_timestamp_ns', 'time_s', 'frame_epoch_s', 'host_epoch_s', 'exposure_us',
+    'yellow_x', 'yellow_y', 'red_x', 'red_y', 'reference_span',
+    *(f'{plate}_{name}' for plate in ('thin', 'thick') for name in PLATE_FIELDS),
+    'skipped_frames', 'processing_ms',
+)
+MODEL_FIELDS = ('thin_wind_speed_m_s','thin_model_status','thick_wind_speed_m_s','thick_model_status')
 
 
 def angular_difference(angle, baseline):
     return (angle - baseline + 180) % 360 - 180
+
+
+def check_session_zero(setup, bundle, curve):
+    """Check current zero evidence without shifting the calibrated baseline."""
+    check = setup.get('zero_checks', {}).get(curve.plate)
+    calibration = bundle.get('zero_evidence', {}).get(curve.plate)
+    allowed_ids = compatible_zero_setup_ids(setup, curve.plate)
+    calibration_matches = isinstance(calibration, dict) and (
+        calibration.get('setup_id') == setup['setup_id']
+        or (setup.get('alignment_id') is not None and calibration.get('alignment_id') == setup['alignment_id']
+            and calibration.get('setup_id') in allowed_ids)
+    )
+    if isinstance(check, dict) and check.get('setup_id') not in allowed_ids:
+        check = None
+    evidence = check
+    if calibration_matches:
+        captured_at = calibration.get('measured_at_epoch_s')
+        checked_at = check.get('measured_at_epoch_s') if isinstance(check, dict) else None
+        is_newer = (type(captured_at) in (int, float) and type(checked_at) in (int, float)
+                    and captured_at > checked_at)
+        was_in_capture = (isinstance(check, dict)
+                          and calibration.get('supersedes_zero_check') == fingerprint(check))
+        if check is None or is_newer or was_in_capture:
+            evidence = calibration
+    if not isinstance(evidence, dict) or evidence.get('setup_id') not in allowed_ids:
+        return False
+    angle = evidence.get('mean_angle_deg')
+    count = evidence.get('valid_count')
+    fraction = evidence.get('valid_fraction')
+    std = evidence.get('std_angle_deg')
+    return (
+        type(count) is int and count >= 30
+        and type(fraction) in (int, float) and .9 <= fraction <= 1
+        and type(std) in (int, float) and 0 <= std <= 1
+        and type(angle) in (int, float) and math.isfinite(angle)
+        and abs(angular_difference(angle, curve.baseline_angle)) <= 1
+    )
+
+
+def apply_plate_models(row, curves, enabled, zero_ready=None):
+    """Add independent speed estimates without borrowing another plate's curve."""
+    result = dict(row)
+    for plate in ('thin', 'thick'):
+        speed_key, model_key = plate + '_wind_speed_m_s', plate + '_model_status'
+        result[speed_key] = None
+        if not enabled.get(plate, False):
+            result[model_key] = 'disabled'
+            continue
+        status = result.get(plate + '_status', 'missing')
+        if status != 'ok':
+            result[model_key] = status
+            continue
+        curve = curves.get(plate)
+        if curve is None:
+            result[model_key] = 'no calibration'
+            continue
+        if zero_ready is not None and not zero_ready.get(plate, False):
+            result[model_key] = 'zero check required'
+            continue
+        deflection = result.get(plate + '_deflection_deg')
+        if deflection is not None and abs(deflection) <= 1e-9:
+            result[model_key] = 'no measurable deflection'
+            continue
+        speed = curve.predict(deflection)
+        result[speed_key] = speed
+        result[model_key] = 'ok' if speed is not None else 'out of calibration range'
+    return result
 
 
 def start_camera(camera, setup):
@@ -54,91 +131,104 @@ class SensorSession:
         frame, metadata = capture_frame(self.camera)
         receipt_epoch = time.time()
         before = time.monotonic()
-        result = detect_dowel(frame, self.config)
+        result = detect_reference_markers(frame, self.config)
         processing = time.monotonic() - before
         timestamp = metadata['SensorTimestamp']
         if self.first_timestamp is None:
             self.first_timestamp = timestamp
         missed = 0
         if self.last_timestamp is not None:
-            missed = max(0, round((timestamp - self.last_timestamp) /
-                                 (metadata['FrameDuration'] * 1000)) - 1)
+            missed = max(0, round((timestamp - self.last_timestamp) / (metadata['FrameDuration'] * 1000)) - 1)
         self.last_timestamp = timestamp
         self.total_skipped += missed
-        self.stats.add(metadata, 'one candidate' if result.valid else result.status, processing)
-        raw = result.angle_deg if result.valid else None
+        valid = sum(plate.valid for plate in result.plates.values())
+        self.stats.add(metadata, 'one candidate' if valid else result.status, processing)
+        now = time.monotonic()
+        if self.report_performance and now - self.stats.started >= 1:
+            self.last_report = self.stats.report(now, self.camera.frames)
+            self.stats = FrameStats(now, self.camera.frames, last_timestamp=timestamp)
         exposure_us = metadata.get('ExposureTime')
         exposure_epoch = None
         if self.epoch_clock:
             exposure_us = finite_number(exposure_us, 'Per-frame ExposureTime')
             if exposure_us <= 0:
                 raise ValueError('Per-frame ExposureTime must be positive for exposure timing.')
-            # Picamera2 guide §6.4.1: SensorTimestamp is first-pixel readout;
-            # subtract this frame's exposure duration for first-row exposure start.
             exposure_epoch = self.epoch_clock.to_epoch(timestamp - round(exposure_us * 1000))
         row = {'sensor_timestamp_ns': timestamp, 'time_s': (timestamp - self.first_timestamp) / 1e9,
                'frame_epoch_s': exposure_epoch, 'host_epoch_s': receipt_epoch, 'exposure_us': exposure_us,
-               'raw_angle_deg': raw,
-               'angle_deg': angular_difference(raw, baseline) if raw is not None and baseline is not None else None,
-               'wind_speed_m_s': None, 'detection_valid': result.valid, 'status': result.status,
-               'skipped_frames': missed, 'processing_ms': processing * 1000}
-        now = time.monotonic()
-        if now - self.stats.started >= 1:
-            received = self.camera.frames
-            self.last_report = self.stats.report(now, received)
-            if self.report_performance:
-                print(self.last_report)
-            self.stats = FrameStats(now, received, last_timestamp=self.stats.last_timestamp)
+               'yellow_x': None, 'yellow_y': None, 'red_x': None, 'red_y': None,
+               'reference_span': result.reference_span, 'skipped_frames': missed, 'processing_ms': processing * 1000}
+        for role in ('yellow','red'):
+            point=result.references.get(role,{}).get('centre')
+            if point is not None:
+                row[role+'_x'],row[role+'_y']=point
+        baselines = baseline if isinstance(baseline,dict) else {}
+        for plate, observation in result.plates.items():
+            prefix=plate+'_'
+            angle=observation.reference_angle_deg
+            row.update({prefix+'centre_x': observation.centre[0] if observation.centre else None,
+                        prefix+'centre_y': observation.centre[1] if observation.centre else None,
+                        prefix+'reference_angle_deg': angle,
+                        prefix+'deflection_deg': angular_difference(angle,baselines[plate]) if angle is not None and plate in baselines else None,
+                        prefix+'status': observation.status,
+                        prefix+'source': observation.fit.source if observation.fit else None})
+            for field in FIT_FIELDS:
+                row[prefix + field] = getattr(observation.fit, field) if observation.valid else None
         return row, frame, result
 
 
+
 def render_observation(frame, result, setup, row, message=''):
-    """Show the whole scene: cropping is explicit and never hidden by a cropped-only view."""
-    width = 900
-    scale = width / frame.shape[1]
-    view = cv2.resize(frame, (width, round(frame.shape[0] * scale)), interpolation=cv2.INTER_AREA)
-    x, y, w, h = setup['tracking']['roi']
-    # Display the same crop mask used by detection, including matches rejected
-    # by later geometry checks. Work at preview size and never change raw frames.
-    left = min(view.shape[1] - 1, round(x * scale))
-    top = min(view.shape[0] - 1, round(y * scale))
-    right = min(view.shape[1], max(left + 1, round((x + w) * scale)))
-    bottom = min(view.shape[0], max(top + 1, round((y + h) * scale)))
-    region = view[top:bottom, left:right]
-    mask = cv2.resize(result.mask, (region.shape[1], region.shape[0]),
-                      interpolation=cv2.INTER_NEAREST)
-    selected = mask != 0
-    magenta = np.array((255, 0, 255), dtype=np.float32)
-    region[selected] = (region[selected] * 0.55 + magenta * 0.45).astype(np.uint8)
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(region, contours, -1, (255, 0, 255), 1)
-    colour = (0, 0, 255) if result.status == 'crop boundary' else (255, 160, 40)
-    cv2.rectangle(view, (round(x * scale), round(y * scale)),
-                  (round((x + w - 1) * scale), round((y + h - 1) * scale)), colour, 2)
-    px, py = setup['tracking']['pivot']
-    cv2.circle(view, (round(px * scale), round(py * scale)), 5, (255, 255, 255), -1)
-    if result.centre is not None:
-        cv2.circle(view, tuple(round(v * scale) for v in result.centre), 5, (0, 255, 0), -1)
-    if result.line is not None:
-        a, b = result.line
-        cv2.line(view, tuple(round(v * scale) for v in a), tuple(round(v * scale) for v in b),
-                 (0, 255, 0), 2)
-    heading = np.zeros((110, width, 3), np.uint8)
-    crop = 'CROPPING ON' if setup['crop_enabled'] else 'CROPPING OFF - full frame'
-    raw = row.get('raw_angle_deg')
-    if row['angle_deg'] is None and raw is not None:
-        angle_text = f'Raw orientation {raw:+.2f} deg'
-    else:
-        angle = '--' if row['angle_deg'] is None else f"{row['angle_deg']:+.2f} deg"
-        angle_text = f'Deflection {angle}'
-    speed = '--' if row['wind_speed_m_s'] is None else f"{row['wind_speed_m_s']:.2f} m/s"
-    for n, text in enumerate((f'{crop} | ROI x={x} y={y} w={w} h={h}',
-                               f"{row['status']} | {angle_text} | Speed {speed}",
-                               'Magenta: colour matches | Green: accepted marker | Blue/red: crop boundary',
-                               message)):
-        cv2.putText(heading, text[:125], (8, 22 + n * 26), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.5, (255, 255, 255), 1, cv2.LINE_AA)
-    return np.vstack((heading, view))
+    width=900; scale=width/frame.shape[1]
+    view=cv2.resize(frame,(width,round(frame.shape[0]*scale)),interpolation=cv2.INTER_AREA)
+    matches = np.zeros(view.shape[:2], dtype=bool)
+    for mask in result.raw_masks.values():
+        matches |= cv2.resize(mask, (width, view.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
+    view[matches] = view[matches] // 2 + np.array((127, 0, 127), dtype=np.uint8)
+    geometry=setup.get('session_geometry',{})
+    x,y,w,h=geometry.get('roi',(0,0,frame.shape[1],frame.shape[0]))
+    x0,y0,x1,y1=round(x*scale),round(y*scale),round((x+w)*scale),round((y+h)*scale)
+    clipped = any('crop boundary' in obs.status for obs in result.plates.values())
+    cv2.rectangle(view,(x0,y0),(x1,y1),(0,0,255) if clipped else (255,160,40),2)
+    fixed_points = [result.references.get(role, {}).get('centre') for role in ('yellow', 'red')]
+    if all(point is not None for point in fixed_points):
+        pivot_px, reference_px = [tuple(round(v * scale) for v in point) for point in fixed_points]
+        cv2.line(view, pivot_px, reference_px, (255, 255, 255), 1)
+    for role,color in (('yellow',(0,255,255)),('red',(0,0,255))):
+        point=result.references.get(role,{}).get('centre')
+        if point:
+            cv2.circle(view,tuple(round(v*scale) for v in point),4,color,-1)
+    for plate,color in (('thin',(0,255,0)),('thick',(255,0,0))):
+        obs=result.plates.get(plate)
+        if obs is None: continue
+        if obs.centre:
+            p=tuple(round(v*scale) for v in obs.centre)
+            cv2.circle(view,p,5,color,-1)
+            pivot=result.references.get('yellow',{}).get('centre')
+            if pivot: cv2.line(view,tuple(round(v*scale) for v in pivot),p,color,2)
+            if obs.fit and obs.fit.corners:
+                box_colour = (0, 200, 255) if obs.fit.source == 'partial' else color
+                cv2.polylines(view,[np.round(np.array(obs.fit.corners)*scale).astype(np.int32)],True,box_colour,1)
+    heading=np.zeros((130,width,3),np.uint8)
+    enabled=setup.get('enabled',{})
+    lines=[f"CROPPING {'ON' if setup.get('crop_enabled') else 'OFF'} | ROI x={x} y={y} w={w} h={h}",
+           'YELLOW '+result.references.get('yellow',{}).get('status','--')+' | RED '+result.references.get('red',{}).get('status','--')]
+    for plate in ('thin', 'thick'):
+        angle = row.get(plate + '_reference_angle_deg')
+        deflection = row.get(plate + '_deflection_deg')
+        speed = row.get(plate + '_wind_speed_m_s')
+        angle_text = '--' if angle is None else f'{angle:+.2f} deg'
+        deflection_text = '' if deflection is None else f' | deflection {deflection:+.2f} deg'
+        speed_text = '--' if speed is None else f'{speed:.3f} m/s'
+        status = row.get(plate + '_model_status', row.get(plate + '_status', ''))
+        tracking = 'ON' if enabled.get(plate) else 'OFF'
+        source = row.get(plate + '_source')
+        fit_label = ' | reconstructed' if source == 'partial' else f' | {source}' if source else ''
+        lines.append(f'{plate.upper()} {tracking} | {status}{fit_label} | ref {angle_text}{deflection_text} | speed {speed_text}')
+    lines.append(message)
+    for i,text in enumerate(lines):cv2.putText(heading,text[:125],(8,22+i*25),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,255),1,cv2.LINE_AA)
+    return np.vstack((heading,view))
+
 
 
 def summarise_observations(rows, min_samples=30):

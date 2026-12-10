@@ -1,51 +1,43 @@
-"""Live calibrated wind sensor. Run on the Pi desktop: python wind_sensor.py."""
+"""Live two-plate wind sensor. Run on the Pi desktop: python wind_sensor.py."""
 
 import csv
 import time
 
 import cv2
 
-from calibration_model import load_model, save_model
+from calibration_timing import FrameEpochClock
+from plate_calibration import load_bundle, save_bundle
 from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, write_json
-from sensor_runtime import (CSV_FIELDS, WINDOW, SensorSession, new_run_folder,
-                            render_observation, start_camera)
+from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, apply_plate_models,
+                            check_session_zero, new_run_folder, render_observation, start_camera)
 
 # Set False to measure without desktop drawing overhead; stop with Ctrl+C.
 SHOW_PREVIEW = True
 
 
-def apply_model(row, model):
-    row = dict(row)
-    row['wind_speed_m_s'] = None
-    if row['detection_valid'] and row['angle_deg'] is not None:
-        row['wind_speed_m_s'] = model.predict(row['angle_deg'])
-        if row['wind_speed_m_s'] is None:
-            row['status'] = 'out of calibration range'
-    return row
-
-
-def run_sensor(camera, setup, model, runs_dir=RUNS_DIR, preview=True):
-    if model.setup_id != setup['setup_id']:
-        raise ValueError('Calibration is incompatible with this sensor setup.')
+def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None):
+    curves = bundle['curves']
+    zero_ready = {plate: check_session_zero(setup, bundle, curve) for plate, curve in curves.items()}
+    baselines = {plate: curve.baseline_angle for plate, curve in curves.items()}
     folder = new_run_folder(runs_dir, 'measurement')
     write_json(folder / 'setup.json', setup)
-    save_model(folder / 'calibration.json', model)
+    save_bundle(folder / 'calibration.json', bundle)
     path = folder / 'readings.csv'
-    session = SensorSession(camera, setup)
+    session = SensorSession(camera, setup, epoch_clock=epoch_clock)
     print(f'Logging to {path}')
-    print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['tracking']['roi']}")
-    print('Using saved no-wind baseline; no automatic zero. q in preview or Ctrl+C to stop.')
-    display_at = 0
-    last_status_at = 0
+    print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['session_geometry']['roi']}")
+    print('Reporting each enabled plate independently; hidden/uncertain plates show no speed.')
+    display_at = last_status_at = 0
     count = 0
     closed_cleanly = False
+    fields = CSV_FIELDS + MODEL_FIELDS
     try:
         with path.open('x', newline='') as handle:
-            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+            writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
             while True:
-                row, frame, result = session.read(model.baseline_angle)
-                row = apply_model(row, model)
+                row, frame, result = session.read(baselines)
+                row = apply_plate_models(row, curves, setup['enabled'], zero_ready)
                 writer.writerow(row)
                 count += 1
                 if count % 60 == 0:
@@ -53,8 +45,13 @@ def run_sensor(camera, setup, model, runs_dir=RUNS_DIR, preview=True):
                 now = time.monotonic()
                 if now - last_status_at >= 1:
                     last_status_at = now
-                    speed = '--' if row['wind_speed_m_s'] is None else f"{row['wind_speed_m_s']:.3f} m/s"
-                    print(f"Wind: {speed} | {row['status']}")
+                    parts = []
+                    for plate in ('thin', 'thick'):
+                        speed = row[plate + '_wind_speed_m_s']
+                        value = '--' if speed is None else f'{speed:.3f} m/s'
+                        status = row[plate + '_model_status']
+                        parts.append(f'{plate}: {value} ({status})')
+                    print(' | '.join(parts))
                 if preview and now >= display_at:
                     display_at = now + 0.1
                     cv2.imshow(WINDOW, render_observation(frame, result, setup, row, session.last_report))
@@ -64,7 +61,7 @@ def run_sensor(camera, setup, model, runs_dir=RUNS_DIR, preview=True):
                         break
         closed_cleanly = True
     except KeyboardInterrupt:
-        closed_cleanly = True  # The with-block closed successfully before this handler.
+        closed_cleanly = True
         print('\nMeasurement stopped.')
     finally:
         if preview:
@@ -78,17 +75,18 @@ def run_sensor(camera, setup, model, runs_dir=RUNS_DIR, preview=True):
 
 def main():
     setup = load_setup(SETUP_PATH)
-    model = load_model(MODEL_PATH, setup['setup_id'])
-    if model.metadata and 'sheet' in model.metadata:
-        sheet = model.metadata['sheet']
-        print(f"Calibration sheet: {sheet.get('name')} / {sheet.get('thickness_mm')} mm. Check the mounted sheet matches.")
-    print('Check camera, pivot, marker, plate and lighting match the calibration setup.')
-    print('If geometry or mechanism moved, rerun setup and calibration. This software cannot detect every physical change.')
+    bundle = load_bundle(MODEL_PATH, setup, keep_compatible=True)
+    ready = [plate for plate in ('thin', 'thick') if plate in bundle['curves'] and setup['enabled'][plate]]
+    if not ready:
+        raise ValueError('No enabled plate has a calibration curve. Run calibration first.')
+    print(f"Setup {setup['setup_id'][:12]} | enabled calibrated plates: {', '.join(ready)}")
+    print('Check that the same assembly, markers, camera alignment and lighting are installed.')
+    print('If physical geometry moved, repeat setup and calibration. This software cannot detect every change.')
     from picamera2 import Picamera2
     with Picamera2() as camera:
         try:
             start_camera(camera, setup)
-            run_sensor(camera, setup, model, preview=SHOW_PREVIEW)
+            run_sensor(camera, setup, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock())
         finally:
             camera.stop()
             cv2.destroyAllWindows()

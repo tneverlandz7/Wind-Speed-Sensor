@@ -1,0 +1,281 @@
+"""Current-frame rigid rectangle fitting; partial observations are never centroids.
+
+Metric tape dimensions are descriptive only. Templates are learned in a radial
+frame normalized by the fixed reference span. No previous frame is a measurement.
+"""
+from dataclasses import dataclass, field
+from functools import cache, lru_cache
+import math
+
+import cv2
+import numpy as np
+
+
+@dataclass
+class MarkerFit:
+    valid: bool = False
+    status: str = 'not_visible'
+    centre: tuple | None = None
+    corners: list | None = None
+    source: str | None = None
+    fragments: list = field(default_factory=list)
+    observed_area: float = 0
+    reconstructed_area: float = 0
+    angle_span_deg: float | None = None
+    centre_span_px: float | None = None
+    boundary_residual_px: float | None = None
+    angle_deg: float | None = None
+
+
+def wrap(angle):
+    return (angle + 180) % 360 - 180
+
+
+def reference_angle(yellow, red, centre):
+    r = np.asarray(red, float) - yellow
+    c = np.asarray(centre, float) - yellow
+    return wrap(math.degrees(math.atan2(c[0]*r[1]-c[1]*r[0], float(c @ r))))
+
+
+def learn_marker_template(full_mask, pivot_xy, red_xy):
+    contours, _ = cv2.findContours(full_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours = [c for c in contours if cv2.contourArea(c) >= 4]
+    if len(contours) != 1:
+        raise ValueError('Expose one complete rectangle before learning its template.')
+    rect = cv2.minAreaRect(contours[0])
+    if min(rect[1]) < 3 or cv2.contourArea(contours[0]) / np.prod(rect[1]) < .9:
+        raise ValueError('A fully exposed rectangular marker is required.')
+    y, r, centre = np.array(pivot_xy, float), np.array(red_xy, float), np.array(rect[0], float)
+    span, radius = np.linalg.norm(r-y), np.linalg.norm(centre-y)
+    if span < 50 or radius < 20:
+        raise ValueError('Reference span must be >=50px and marker radius >=20px.')
+    radial = (centre-y) / radius
+    basis = np.column_stack((radial, (-radial[1], radial[0])))
+    corners = (cv2.boxPoints(rect).astype(float)-y) @ basis / span
+    return dict(corners=corners.tolist(), radius_ratio=float(radius/span),
+                area_ratio=float(np.prod(rect[1])/span**2), sweep_deg=[-180.,180.])
+
+
+def projected_corners(template, yellow, red, angle):
+    delta = np.asarray(red, float)-yellow
+    span = np.linalg.norm(delta)
+    alpha = math.atan2(delta[1],delta[0])-math.radians(angle)
+    radial = np.array((math.cos(alpha),math.sin(alpha)))
+    basis = np.column_stack((radial,(-radial[1],radial[0])))
+    return np.asarray(template['corners'], float) @ basis.T * span + yellow
+
+
+@lru_cache(maxsize=128)
+def edge_sample_fractions(count):
+    return np.linspace(0, 1, count)[:, None]
+
+
+def _groups(mask, max_gap, max_extent, hypothesis_limit=512):
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    pieces = [contour for contour in contours if cv2.contourArea(contour) >= 1]
+    bounds = [cv2.boundingRect(piece) for piece in pieces]
+    if len(pieces) > hypothesis_limit:
+        return None
+    neighbours = [set() for _ in pieces]
+    for i, (ax, ay, aw, ah) in enumerate(bounds):
+        for j in range(i + 1, len(bounds)):
+            bx, by, bw, bh = bounds[j]
+            gap = math.hypot(max(0, ax-bx-bw, bx-ax-aw), max(0, ay-by-bh, by-ay-ah))
+            if gap <= max_gap:
+                neighbours[i].add(j)
+                neighbours[j].add(i)
+
+    # Keep alternative groups until the rigid-template fit scores them.
+    seen = {(i,) for i in range(len(pieces))}
+    pending = sorted(seen, reverse=True)
+    while pending:
+        group = pending.pop()
+        yield_candidates = set().union(*(neighbours[i] for i in group)) - set(group)
+        for index in sorted(yield_candidates):
+            candidate = tuple(sorted((*group, index)))
+            if candidate in seen:
+                continue
+            points = np.vstack([pieces[i] for i in candidate])
+            if max(cv2.minAreaRect(points)[1]) <= max_extent:
+                seen.add(candidate)
+                pending.append(candidate)
+                if len(seen) > hypothesis_limit:
+                    return None
+    return [[pieces[i] for i in group] for group in sorted(seen)]
+
+
+def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template, roi, limits=None):
+    limits = dict(limits or {})
+    min_support = limits.get('min_support', .25)
+    max_residual = limits.get('max_residual_px', 2.)
+    y, r = np.asarray(pivot_xy,float), np.asarray(red_xy,float)
+    span = np.linalg.norm(r-y)
+    if span < 50: return MarkerFit(status='reference too close')
+    radius = span * template['radius_ratio']
+    if radius < 20:
+        return MarkerFit(status='marker radius too small')
+    # A single raster pixel can shift the apparent angle by more than the
+    # qualification budget at this radius, even on a full-looking silhouette.
+    if math.degrees(math.atan2(1, radius)) > 1:
+        return MarkerFit(status='marker radius too small for 1 degree')
+    if not np.any(processed_mask):
+        return MarkerFit()
+    @cache
+    def project(angle):
+        return projected_corners(template, y, r, angle)
+    base = project(0.)
+    edges = np.roll(base,-1,axis=0)-base
+    lengths = np.linalg.norm(edges,axis=1)
+    expected_area = abs(cv2.contourArea(base.astype(np.float32)))
+    x,top,w,h = roi
+    if expected_area < limits.get('min_area',1): return MarkerFit(status='marker too small')
+    low, high = template.get('sweep_deg', [-180., 180.])
+    sweep_centre = (low + high) / 2
+    # A genuine occluder can hide the entire middle of a marker. Use the
+    # rectangle diagonal as a prefilter and let the rigid fit reject clutter.
+    group_gap = float(np.linalg.norm(lengths[:2])) + 2
+    groups = _groups(processed_mask, group_gap, float(max(lengths))*1.3)
+    if groups is None:
+        return MarkerFit(status='ambiguous partial/group')
+    # This mask is a grouping selector, not extra closing; raw evidence is intact.
+    candidates = []
+    clipped = False
+    boundary = np.zeros_like(raw_mask)
+    raw_contours, _ = cv2.findContours(raw_mask,cv2.RETR_LIST,cv2.CHAIN_APPROX_NONE)
+    cv2.drawContours(boundary,raw_contours,-1,255,1)
+    distances = cv2.distanceTransform(255-boundary,cv2.DIST_L2,3)
+    height,width = raw_mask.shape
+
+    def containment(corners, pixels, tolerance):
+        a,b = corners[1]-corners[0],corners[3]-corners[0]
+        q = pixels-corners[0]
+        pa,pb = q @ (a/np.linalg.norm(a)),q @ (b/np.linalg.norm(b))
+        return np.mean((pa >= -tolerance)&(pa <= np.linalg.norm(a)+tolerance)&
+                       (pb >= -tolerance)&(pb <= np.linalg.norm(b)+tolerance))
+
+    def score(angle, pixels):
+        corners = project(angle)
+        if (corners[:,0].min() <= x or corners[:,1].min() <= top or
+            corners[:,0].max() >= x+w-1 or corners[:,1].max() >= top+h-1): return None
+        contained = containment(corners, pixels, 2)
+        if contained < .90: return None
+        left,t = np.floor(corners.min(axis=0)).astype(int)
+        right,bottom = np.ceil(corners.max(axis=0)).astype(int)+1
+        shape = np.zeros((bottom-t,right-left),np.uint8)
+        cv2.fillConvexPoly(shape,np.round(corners-(left,t)).astype(np.int32),255)
+        local = pixels - (left, t)
+        inside_box = ((local[:, 0] >= 0) & (local[:, 0] < shape.shape[1])
+                      & (local[:, 1] >= 0) & (local[:, 1] < shape.shape[0]))
+        inside_pixels = local[inside_box]
+        support = np.count_nonzero(shape[inside_pixels[:, 1], inside_pixels[:, 0]]) / max(np.count_nonzero(shape), 1)
+        if support < min_support: return None
+        supported_edges, residuals = [],[]
+        centre = corners.mean(axis=0)
+        for start,end in zip(corners,np.roll(corners,-1,axis=0)):
+            count = max(3,math.ceil(np.linalg.norm(end-start)))
+            pts = start + (end-start)*edge_sample_fractions(count)
+            normal = centre-(start+end)/2
+            normal /= np.linalg.norm(normal)
+            inside = np.zeros(count,bool); outside = np.zeros(count,bool)
+            for d in (1,2):
+                ip = np.round(pts+normal*d).astype(int)
+                op = np.round(pts-normal*d).astype(int)
+                ip[:,0]=ip[:,0].clip(0,width-1); ip[:,1]=ip[:,1].clip(0,height-1)
+                op[:,0]=op[:,0].clip(0,width-1); op[:,1]=op[:,1].clip(0,height-1)
+                inside |= raw_mask[ip[:,1],ip[:,0]]>0
+                outside |= raw_mask[op[:,1],op[:,0]]==0
+            good = inside&outside
+            supported_edges.append(good.mean()>=.25)
+            p=np.round(pts[good]).astype(int)
+            if len(p): residuals.extend(distances[p[:,1],p[:,0]].tolist())
+        if not any(supported_edges[i] and supported_edges[(i+1)%4] for i in range(4)): return None
+        residual=float(np.median(residuals)) if residuals else float('inf')
+        if residual > max_residual: return None
+        cost = float(1 - contained + residual / 2)
+        boundary_support = len(residuals) / sum(max(3, math.ceil(v)) for v in lengths)
+        return (cost + 1 - boundary_support, float(angle), corners, float(support),
+                residual, cost, boundary_support, tuple(supported_edges))
+
+    for fragments in groups:
+        points=np.vstack(fragments)
+        gx,gy,gw,gh=cv2.boundingRect(points)
+        group_mask=np.zeros_like(raw_mask)
+        cv2.drawContours(group_mask,fragments,-1,255,-1)
+        py,px=np.where((group_mask>0)&(raw_mask>0))
+        pixels=np.column_stack((px,py))
+        if len(pixels) < min_support*expected_area: continue
+        if gx<=x or gy<=top or gx+gw>=x+w or gy+gh>=top+h:
+            clipped=True; continue
+        rect=cv2.minAreaRect(points)
+        angle = sweep_centre + wrap(reference_angle(y,r,rect[0]) - sweep_centre)
+        full = score(angle, pixels) if low <= angle <= high else None
+        expected_sizes = sorted(lengths[:2])
+        matched_sizes = all(abs(actual - expected) <= max(1., .03 * expected)
+                            for actual, expected in zip(sorted(rect[1]), expected_sizes))
+        if full is not None and full[3]>=.9 and matched_sizes:
+            candidates.append((full,fragments,len(pixels),'full' if len(fragments)==1 else 'split'))
+            continue
+        # At coarse angles only test expanded containment. Area, crop, and
+        # boundary gates are applied at the refined angle where they are valid.
+        extra=2*max(np.linalg.norm(base-y,axis=1))*math.sin(math.radians(.125))
+        surviving=[]
+        for angle in (*np.arange(low,high,.5),high):
+            corners = project(float(angle))
+            if containment(corners, pixels, 2 + extra) >= .90:
+                surviving.append(float(angle))
+        found=[]
+        for angle in sorted({round(a+d,5) for a in surviving for d in np.arange(-.5,.501,.1)}):
+            if low<=angle<=high:
+                match=score(angle,pixels)
+                if match is not None: found.append(match)
+        if found:
+            best_match = min(found, key=lambda match: match[0])
+            plausible = [match for match in found if match[0] <= best_match[0] + .1]
+            # An occlusion edge may match the opposite end of the rectangle
+            # by chance. Retain both interpretations when they have similar
+            # distributed support, even if pixel residual favours one end.
+            for match in found:
+                if match[6] < best_match[6] - .05:
+                    continue
+                swapped_ends = any(
+                    best_match[7][edge] and not best_match[7][edge+2]
+                    and match[7][edge+2] and not match[7][edge]
+                    or match[7][edge] and not match[7][edge+2]
+                    and best_match[7][edge+2] and not best_match[7][edge]
+                    for edge in (0, 1)
+                )
+                if swapped_ends and abs(wrap(match[1] - best_match[1])) > 1:
+                    return MarkerFit(status='ambiguous partial/group')
+            candidates.extend((a,fragments,len(pixels),'partial') for a in plausible)
+    if not candidates:
+        return MarkerFit(status='crop boundary' if clipped else ('partial_uncertain' if groups else 'not_visible'))
+    # Rank nearby alternatives using distributed boundary support. A separate
+    # group that passes the original score still competes, even if it exposes
+    # fewer edges than a full marker elsewhere on the sweep.
+    best = min(candidates, key=lambda item: item[0][0])
+    supporting = {id(piece) for piece in best[1]}
+    marker_extent = float(max(lengths))
+    best_centre = best[0][2].mean(axis=0)
+    for candidate in candidates:
+        match, fragments, _, _ = candidate
+        if (match[5] <= best[0][5] + .1
+                and supporting.isdisjoint(id(piece) for piece in fragments)
+                and np.linalg.norm(match[2].mean(axis=0) - best_centre) > marker_extent):
+            return MarkerFit(status='ambiguous partial/group')
+    best_cost = best[0][0]
+    candidates = [candidate for candidate in candidates if candidate[0][0] <= best_cost + .1]
+    angles=[a[0][1] for a in candidates]
+    centres=np.array([a[0][2].mean(axis=0) for a in candidates])
+    # Circular offsets avoid a false 360-degree uncertainty at the wrap.
+    offsets=[wrap(a-angles[0]) for a in angles]
+    angle_span=max(offsets)-min(offsets)
+    centre_span=float(np.linalg.norm(np.ptp(centres,axis=0)))
+    if angle_span>1+1e-8 or centre_span>2+1e-8:
+        return MarkerFit(status='ambiguous partial/group')
+    # Once the remaining fits agree on centre and angle, prefer visible full
+    # geometry over a reconstruction from only one of its fragments.
+    match,fragments,area,source=min(candidates,key=lambda a:(a[3]=='partial', a[0][0]))
+    _,angle,corners,_,residual,*_=match
+    centre=tuple(map(float,corners.mean(axis=0)))
+    return MarkerFit(True,'ok',centre,corners.tolist(),source,fragments,float(area),expected_area,
+                     angle_span,centre_span,residual,wrap(angle))

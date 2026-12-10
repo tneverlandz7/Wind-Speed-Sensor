@@ -1,21 +1,87 @@
 """Guided ROI/pivot and fixed-camera setup. Run on Pi desktop: python sensor_setup.py."""
 
-from dataclasses import asdict
 import math
 import time
 
 import cv2
+import numpy as np
 
 from camera_config import capture_frame, configure_camera, lock_current_controls
-from colour_processing import load_settings, load_saved_controls
-from sensor_config import ROOT, SETUP_PATH, make_setup, save_setup, tracking_config
-from sensor_runtime import render_observation
-from dowel_tracking import detect_dowel
+from colour_processing import colour_masks
+from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, tracking_config
+from marker_profiles import PLATE_ROLES, load_marker_profiles
+from rectangular_marker import learn_marker_template, reference_angle
+from reference_config import (build_assembly_profile, compatible_zero_setup_ids,
+                              make_reference_setup, project_reference_roi)
+from sensor_runtime import angular_difference, check_session_zero, render_observation, summarise_observations
+from plate_calibration import load_bundle
+from reference_tracking import detect_reference_markers
+from sensor_io import fingerprint
+
+
+def reusable_profile(previous_setup, profiles):
+    """Find reusable shared geometry. Moving-marker tuning is checked per plate."""
+    if previous_setup is None:
+        return None
+    profile=previous_setup['profile']
+    saved_controls=profile['shared']['camera'].get('controls')
+    fixed = {role: profiles.payload()[role] for role in ('yellow', 'red')}
+    if fingerprint(profile['shared']['fixed_roles']) != fingerprint(fixed):
+        return None
+    if fingerprint(saved_controls)!=fingerprint(profiles.controls):
+        return None
+    return profile
+
+
+def missing_sweep_checks(enabled, angle_ranges, samples, minimum_span_deg=1.0):
+    """Require valid evidence near both ends and through the interior sweep."""
+    missing = []
+    for plate, active in enabled.items():
+        if not active:
+            continue
+        ends = angle_ranges.get(plate, ())
+        if len(ends) != 2 or any(value is None or not math.isfinite(value) for value in ends):
+            missing.append(plate)
+            continue
+        low, high = sorted(ends)
+        span = high - low
+        angles = samples.get(plate, ())
+        checkpoints = [low + span * fraction for fraction in (.25, .5, .75)]
+        if span < minimum_span_deg or any(
+            not any(abs(angular_difference(angle, target)) <= span / 8 for angle in angles)
+            for target in checkpoints
+        ):
+            missing.append(plate)
+    return missing
+
+
+def prompt_range_policy(previous=None):
+    previous = previous or {}
+    default = previous.get('crossover_mps')
+    while True:
+        hint = f' [Enter keeps {default:g}]' if default is not None else ' (4 is a trial value)'
+        raw = input(f'Thin/thick crossover in m/s{hint}: ').strip()
+        try:
+            crossover = float(raw) if raw else default
+        except ValueError:
+            crossover = None
+        if crossover is not None and 0 < crossover < 10:
+            break
+        print('Enter a crossover strictly between 0 and 10 m/s.')
+    owner_default = previous.get('boundary_owner')
+    while True:
+        hint = f' [Enter keeps {owner_default}]' if owner_default else ''
+        owner = input(f'Which plate owns a reading exactly at the crossover (thin/thick){hint}? ').strip().lower()
+        owner = owner or owner_default
+        if owner in ('thin', 'thick'):
+            return dict(overall_min_mps=0, overall_max_mps=10, crossover_mps=crossover,
+                        boundary_owner=owner)
+        print('Enter thin or thick.')
 
 
 def begin_setup_preview(camera, tuning_path):
     """Start with actual saved-frame controls, or automatic controls pending l."""
-    saved = load_saved_controls(tuning_path)
+    saved = load_marker_profiles(tuning_path).controls
     configure_camera(camera)
     if saved is not None:
         camera.set_controls(dict(saved, AeEnable=False, AwbEnable=False))
@@ -23,6 +89,100 @@ def begin_setup_preview(camera, tuning_path):
         camera.set_controls({'AeEnable': True, 'AwbEnable': True})
     camera.start()
     return saved
+
+
+def angle_statistics(angles, total_samples):
+    rows = [dict(raw_angle_deg=angle, angle_deg=angle, status='ok') for angle in angles]
+    rows.extend(dict(status='not_visible') for _ in range(total_samples - len(rows)))
+    return summarise_observations(rows)
+
+
+def validate_template_stability(angles, total_samples):
+    return angle_statistics(angles, total_samples)['quality_ok']
+
+
+def capture_stable_angles(camera, observe, title, duration=5.0):
+    """Collect a stationary pose with live feedback and a cancellable preview."""
+    samples = []
+    deadline = time.monotonic() + duration
+    try:
+        while time.monotonic() < deadline:
+            frame, _ = capture_frame(camera)
+            samples.append(observe(frame))
+            cv2.imshow(title, cv2.resize(frame, (666, 495)))
+            if cv2.waitKey(1) & 0xff in (27, ord('q')):
+                raise KeyboardInterrupt
+    finally:
+        cv2.destroyWindow(title)
+    return samples
+
+
+def capture_template(camera, profiles, role, roi, refs):
+    x, y, w, h = roi
+
+    def observe(frame):
+        try:
+            current, _ = _fixed_centres(frame, profiles, roi)
+            tolerance = max(2., .01 * math.dist(refs['yellow'], refs['red']))
+            if any(math.dist(current[key], refs[key]) > tolerance for key in refs):
+                return None
+            raw, processed = colour_masks(frame[y:y+h, x:x+w], profiles.roles[role])
+            if not processed.any() or any(edge.any() for edge in
+                                          (processed[0], processed[-1], processed[:, 0], processed[:, -1])):
+                return None
+            if np.count_nonzero(raw & processed) < .9 * np.count_nonzero(processed):
+                return None
+            template = learn_marker_template(processed, (current['yellow'][0]-x, current['yellow'][1]-y),
+                                             (current['red'][0]-x, current['red'][1]-y))
+            moments = cv2.moments(processed, binaryImage=True)
+            centre = (x + moments['m10']/moments['m00'], y + moments['m01']/moments['m00'])
+            return reference_angle(current['yellow'], current['red'], centre), template
+        except ValueError:
+            return None
+
+    samples = capture_stable_angles(camera, observe, f'Hold {role} marker fully visible | q cancels')
+    valid = [sample for sample in samples if sample is not None]
+    angles = [angle for angle, _ in valid]
+    if not validate_template_stability(angles, len(samples)):
+        raise ValueError(f'{role} template needs 30 valid frames, 90% visibility and a steady angle over five seconds.')
+    # A representative observed rectangle preserves the rigid template geometry.
+    median = float(np.median([item['area_ratio'] for _, item in valid]))
+    return min(valid, key=lambda sample: abs(sample[1]['area_ratio'] - median))[1]
+
+
+def capture_alignment_zeros(camera, setup, config, previous_setup):
+    try:
+        bundle = load_bundle(MODEL_PATH, setup, keep_compatible=True)
+    except (FileNotFoundError, ValueError):
+        return
+    if previous_setup:
+        checks = {}
+        for plate, evidence in previous_setup.get('zero_checks', {}).items():
+            if (plate in PLATE_ROLES and isinstance(evidence, dict)
+                    and evidence.get('setup_id') in compatible_zero_setup_ids(setup, plate)):
+                checks[plate] = evidence
+            elif (plate in PLATE_ROLES and not setup['enabled'][plate]
+                  and previous_setup['alignment_id'] == setup['alignment_id']):
+                checks[plate] = evidence
+        if checks:
+            setup['zero_checks'] = checks
+    for plate, curve in bundle['curves'].items():
+        if not setup['enabled'][plate] or check_session_zero(setup, bundle, curve):
+            continue
+        answer = input(f'Turn airflow off and expose the {plate} marker at natural rest. '
+                       'Press Enter to check for five seconds, or type skip: ').strip().lower()
+        angles = []
+        samples = []
+        if answer == '':
+            def observe(frame):
+                return detect_reference_markers(frame, config).plates[plate].reference_angle_deg
+            samples = capture_stable_angles(camera, observe, f'{plate} zero check | q cancels')
+            angles = [angle for angle in samples if angle is not None]
+        stats = angle_statistics(angles, len(samples))
+        setup.setdefault('zero_checks', {})[plate] = dict(
+            stats, setup_id=setup['setup_id'], measured_at_epoch_s=time.time())
+        if not check_session_zero(setup, bundle, curve):
+            print(f'{plate} has no passing zero check. Its angles remain available for calibration.')
 
 
 def choose_roi(frame, enabled=True):
@@ -43,122 +203,185 @@ def choose_roi(frame, enabled=True):
     return (x0, y0, x1 - x0, y1 - y0)
 
 
-def choose_pivot(frame, roi):
-    width = 1000
-    scale = width / frame.shape[1]
-    image = cv2.resize(frame, (width, round(frame.shape[0] * scale)))
-    selected = []
-    window = 'Click pivot centre INSIDE crop, Enter accepts, q cancels'
-    x, y, w, h = roi
-    cv2.rectangle(image, (round(x * scale), round(y * scale)),
-                  (round((x + w) * scale), round((y + h) * scale)), (255, 160, 40), 2)
-    def click(event, cx, cy, flags, data):
-        if event == cv2.EVENT_LBUTTONDOWN:
-            px, py = round(cx / scale), round(cy / scale)
-            if x <= px < x + w and y <= py < y + h:
-                selected[:] = [px, py]
-    cv2.namedWindow(window)
-    cv2.setMouseCallback(window, click)
-    try:
-        while True:
-            view = image.copy()
-            if selected:
-                cv2.circle(view, (round(selected[0] * scale), round(selected[1] * scale)),
-                           5, (0, 255, 0), -1)
-            cv2.imshow(window, view)
-            key = cv2.waitKey(30) & 0xFF
-            if key in (10, 13) and selected:
-                return tuple(selected)
-            if key in (27, ord('q')) or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) == 0:
-                raise ValueError('Pivot selection cancelled; previous setup unchanged.')
-    finally:
-        cv2.destroyAllWindows()
+def _fixed_centres(frame, profiles, roi):
+    x,y,w,h=roi; found={};areas={}
+    for role in ('yellow','red'):
+        _,mask=colour_masks(frame[y:y+h,x:x+w],profiles.roles[role])
+        contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+        contours=[c for c in contours if cv2.contourArea(c)>=profiles.roles[role].min_area]
+        if len(contours)!=1: raise ValueError(f'Need exactly one clear {role} marker in setup view.')
+        cx, cy, cw, ch = cv2.boundingRect(contours[0])
+        if cx <= 0 or cy <= 0 or cx + cw >= w or cy + ch >= h:
+            raise ValueError(f'{role} reference touches the image or crop boundary.')
+        m=cv2.moments(contours[0])
+        if not m['m00']: raise ValueError(f'{role} marker has no measurable area.')
+        found[role]=(m['m10']/m['m00']+x,m['m01']/m['m00']+y)
+        areas[role]=float(m['m00'])
+    span=math.dist(found['yellow'],found['red'])
+    if span<50: raise ValueError('Yellow pivot and red reference must be at least 50 pixels apart.')
+    return found,{role:area/(span*span) for role,area in areas.items()}
 
 
-def build_tracking_setup(roi, pivot, colour, controls, reference=None):
-    """A broad patch on the acrylic is tracked by its centre, not a fitted strip."""
-    tracking = dict(roi=roi, pivot=pivot, marker_mode='patch', **asdict(colour))
-    if reference is not None:
-        if not reference.valid or reference.centre is None or reference.area is None:
-            raise ValueError('A valid patch is needed before saving its reference geometry.')
-        tracking['patch_radius'] = math.hypot(reference.centre[0] - pivot[0], reference.centre[1] - pivot[1])
-        tracking['patch_area'] = reference.area
-    return make_setup(tracking, controls)
+def capture_reference_alignment(camera, profiles, frame_size):
+    """Acquire complete fixed references from a stable full-frame batch."""
+    full_roi = (0, 0, *frame_size)
+
+    def observe(frame):
+        try:
+            return _fixed_centres(frame, profiles, full_roi)
+        except ValueError:
+            return None
+
+    samples = capture_stable_angles(camera, observe, 'Keep both fixed markers visible | q cancels')
+    valid = [sample for sample in samples if sample is not None]
+    error = 'Need stable, unambiguous yellow and red references for five seconds.'
+    if not valid:
+        raise ValueError(error)
+    roles = ('yellow', 'red')
+    refs = {role: tuple(np.median([sample[0][role] for sample in valid], axis=0)) for role in roles}
+    ratios = {role: float(np.median([sample[1][role] for sample in valid])) for role in roles}
+    span = math.dist(refs['yellow'], refs['red'])
+    tolerance = max(2., .01 * span)
+    angles = [
+        math.degrees(math.atan2(found['red'][1] - found['yellow'][1], found['red'][0] - found['yellow'][0]))
+        for found, area in valid
+        if all(math.dist(found[role], refs[role]) <= tolerance
+               and .75 <= area[role] / ratios[role] <= 1.25 for role in roles)
+    ]
+    if span < 50 or not validate_template_stability(angles, len(samples)):
+        raise ValueError(error)
+    return refs, ratios
 
 
 def main():
-    tuning_path = ROOT / 'colour_settings.json'
-    if not tuning_path.exists():
-        raise ValueError('Run colour_test.py, tune the actual marker and press s before setup.')
-    colour = load_settings(tuning_path)
-    print('SETUP: steady tunnel lighting, coloured patch fixed to the acrylic sheet.')
-    print('Crop is FIXED: it must include the pivot and the marker through its WHOLE swing.')
-    crop_enabled = input('Enable cropping to speed processing? [Y/n]: ').strip().lower() != 'n'
+    tuning_path=ROOT/'colour_settings.json'
+    if not tuning_path.exists(): raise ValueError('Run colour_test.py, tune all four marker colours and press s.')
+    profiles=load_marker_profiles(tuning_path)
+    try:
+        previous_setup=load_setup(SETUP_PATH)
+    except (FileNotFoundError, ValueError):
+        previous_setup=None
+    enabled={'thin':input('Track thin green plate? [Y/n]: ').strip().lower()!='n',
+             'thick':input('Track thick blue plate? [Y/n]: ').strip().lower()!='n'}
+    if not any(enabled.values()): raise ValueError('Enable at least one plate.')
+    ranges = prompt_range_policy(previous_setup['calibration_ranges'] if previous_setup else None)
     from picamera2 import Picamera2
     with Picamera2() as camera:
         try:
-            saved_controls = begin_setup_preview(camera, tuning_path)
-            window = 'Setup - a auto, l freezes current controls, Enter selects ROI, q cancels'
-            locked_at = time.monotonic() if saved_controls is not None else None
-            if saved_controls is not None:
-                print(f'Reusing saved frame controls from colour tuning: {saved_controls}')
-                print('Wait one second, then Enter selects crop. a returns to auto if retuning is needed.')
+            saved=begin_setup_preview(camera,tuning_path)
+            print('Move both plates through their sweep; keep fixed references visible.')
+            while True:
+                frame,metadata=capture_frame(camera)
+                cv2.imshow('Sensor setup | l lock | a auto | Enter crop | q quit',cv2.resize(frame,(666,495)))
+                key=cv2.waitKey(25)&0xff
+                if key==ord('a'): camera.set_controls({'AeEnable':True,'AwbEnable':True});saved=None
+                elif key==ord('l'):
+                    saved=lock_current_controls(camera,metadata)
+                    print('Current camera exposure and white balance locked.')
+                elif key in (10,13) and saved is not None: break
+                elif key in (27,ord('q')): return
+            cv2.destroyAllWindows()
+            profiles.controls=saved
+            cached_profile=reusable_profile(previous_setup,profiles)
+            frame_size = (frame.shape[1], frame.shape[0])
+            refs, fixed_area = capture_reference_alignment(camera, profiles, frame_size)
+            frame, _ = capture_frame(camera)
+            roi_corners = None
+            if cached_profile and previous_setup['crop_enabled'] and input('Reuse the saved crop? [Y/n]: ').strip().lower() != 'n':
+                roi_corners = previous_setup['session_geometry']['roi_corners']
+                roi = project_reference_roi(roi_corners, refs['yellow'], refs['red'], frame_size)
             else:
-                print('No usable saved camera controls. Let automatic settings settle, then press l to freeze them.')
-            print('Move through the full swing to check framing.')
+                roi=choose_roi(frame, input('Enable crop? [Y/n]: ').strip().lower()!='n')
+            cropped_refs, _ = _fixed_centres(frame, profiles, roi)
+            tolerance = max(2., .01 * math.dist(refs['yellow'], refs['red']))
+            if any(math.dist(cropped_refs[role], refs[role]) > tolerance for role in refs):
+                raise ValueError('The crop must contain both fixed references at their verified positions.')
+            templates={}
+            if cached_profile is not None:
+                current_roles = profiles.payload()
+                for plate, role in PLATE_ROLES.items():
+                    saved_plate = cached_profile['plates'][plate]
+                    if saved_plate['template'] is not None and (
+                        not enabled[plate] or fingerprint(saved_plate['colour']) == fingerprint(current_roles[role])
+                    ):
+                        templates[plate] = saved_plate['template']
+                relearn = input('Relearn a marker template? [thin/thick/both, Enter to keep]: ').strip().lower()
+                if relearn not in ('', 'thin', 'thick', 'both'):
+                    raise ValueError('Choose thin, thick, both, or press Enter to keep the saved templates.')
+                for plate in templates.keys() & ({'thin', 'thick'} if relearn == 'both' else {relearn}):
+                    if enabled[plate]:
+                        del templates[plate]
+                fixed_area = cached_profile['shared']['fixed_area_ratios']
+            for plate,role in PLATE_ROLES.items():
+                if enabled[plate] and plate not in templates:
+                    input(f'Expose the complete {role} rectangular marker, then press Enter.')
+                    templates[plate]=capture_template(camera,profiles,role,roi,refs)
+            profile=build_assembly_profile(profiles,templates,fixed_area,frame_size=frame_size,
+                                           camera=cached_profile['shared']['camera'] if cached_profile else None,
+                                           physical_assembly=cached_profile['shared']['physical_assembly'] if cached_profile else None)
+            geometry={'yellow':refs['yellow'],'red':refs['red'],'roi':roi,'roi_corners':roi_corners}
+            setup=make_reference_setup(profile,enabled,geometry,ranges)
+            config=tracking_config(setup)
+            if input('Viewed from the side, confirm the two overlapping hinges share this projected pivot. Type yes to continue: ').strip().lower()!='yes':
+                print('Setup cancelled; previous setup is unchanged.')
+                return
+            print('At each end of the expected sweep, press g for thin or b for thick while the marker is valid. Press f to confirm, s to save, or q to cancel.')
+            angle_ranges={plate:[None,None] for plate in PLATE_ROLES}
+            sweep_samples = {plate: set() for plate in PLATE_ROLES}
+            full_sweep_confirmed=False
             while True:
-                frame, metadata = capture_frame(camera)
-                cv2.imshow(window, cv2.resize(frame, (666, 495)))
-                key = cv2.waitKey(25) & 0xFF
-                if key == ord('a'):
-                    camera.set_controls({'AeEnable': True, 'AwbEnable': True})
-                    locked_at = None
-                    print('Automatic controls enabled. Let the image settle, then press l.')
-                if key == ord('l'):
-                    try:
-                        lock_current_controls(camera, metadata)
-                    except ValueError as error:
-                        print(error)
+                frame,_=capture_frame(camera)
+                observation=detect_reference_markers(frame,config)
+                row={}
+                for plate,obs in observation.plates.items():
+                    row[plate+'_reference_angle_deg']=obs.reference_angle_deg
+                    row[plate+'_status']=obs.status
+                    row[plate+'_source']=obs.fit.source if obs.fit else None
+                    if obs.valid and angle_ranges[plate][0] is not None:
+                        sweep_samples[plate].add(round(obs.reference_angle_deg, 2))
+                cv2.imshow('Verify two-plate setup',render_observation(frame,observation,setup,row,'g/b capture sweep ends | f confirm | s save | q cancel'))
+                key=cv2.waitKey(30)&0xff
+                if key in (ord('g'),ord('b')):
+                    plate='thin' if key==ord('g') else 'thick'
+                    if not enabled[plate]: print(f'{plate} tracking is disabled.')
+                    elif observation.plates[plate].valid:
+                        angle = observation.plates[plate].reference_angle_deg
+                        first, second = angle_ranges[plate]
+                        full_sweep_confirmed = False
+                        if first is None or second is not None:
+                            angle_ranges[plate] = [angle, None]
+                            sweep_samples[plate] = {angle}
+                            print(f'{plate}: first end captured. Move it to the other end and press the same key.')
+                        elif abs(angular_difference(angle, first)) >= 1:
+                            angle_ranges[plate] = sorted((first, first + angular_difference(angle, first)))
+                            print(f'{plate}: both ends captured.')
+                        else:
+                            print(f'{plate}: move at least one degree to capture the other end.')
+                    else: print(f'Cannot confirm {plate}: {observation.plates[plate].status}')
+                if key==ord('f'):
+                    missing=missing_sweep_checks(enabled,angle_ranges,sweep_samples)
+                    if missing: print('Move slowly through the full sweep with the marker visible: '+', '.join(missing))
+                    else: full_sweep_confirmed=True;print('Both ends of each enabled sweep confirmed.')
+                if key==ord('s'):
+                    if not full_sweep_confirmed:
+                        print('Sweep each enabled plate, then press f to confirm the full sweep before saving.')
                         continue
-                    locked_at = time.monotonic()
-                    print('Current automatic settings frozen. Wait one second, then press Enter.')
-                if key in (10, 13) and locked_at is not None and time.monotonic() - locked_at >= 1:
-                    controls = {key: metadata[key] for key in ('ExposureTime', 'AnalogueGain', 'ColourGains')}
-                    break
-                if key in (27, ord('q')) or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) == 0:
-                    print('Setup cancelled.')
+                    cv2.destroyAllWindows()
+                    # Allow one degree at each end for image sampling and endpoint jitter.
+                    prior_sweeps = previous_setup['session_geometry'].get('sweeps', {}) if cached_profile else {}
+                    geometry['sweeps'] = {**prior_sweeps, **{
+                        plate: [low - 1, high + 1]
+                        for plate, (low, high) in angle_ranges.items() if enabled[plate]
+                    }}
+                    setup = make_reference_setup(profile, enabled, geometry, ranges)
+                    config = tracking_config(setup)
+                    capture_alignment_zeros(camera, setup, config, previous_setup)
+                    save_setup(SETUP_PATH,setup)
+                    print(f'Saved {SETUP_PATH}. Run calibrate.py to record separate zeros and speed ranges.')
                     return
-            cv2.destroyAllWindows()
-            roi = choose_roi(frame, crop_enabled)
-            pivot = choose_pivot(frame, roi)
-            setup = build_tracking_setup(roi, pivot, colour, controls)
-            config = tracking_config(setup)
-            print(f"Cropping {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={roi}; pivot={pivot}.")
-            print('Verify the green line runs from pivot to patch centre through the ENTIRE swing.')
-            print('Boundary contact is invalid; multiple matching patches are ambiguous.')
-            print('s saves setup; q cancels. No calibration is performed here.')
-            while True:
-                frame, _ = capture_frame(camera)
-                result = detect_dowel(frame, config)
-                row = {'raw_angle_deg': result.angle_deg, 'angle_deg': None,
-                       'wind_speed_m_s': None, 'status': result.status}
-                cv2.imshow('Verify setup', render_observation(frame, result, setup, row,
-                           'PATCH centre tracking | s save reference geometry | q cancel'))
-                key = cv2.waitKey(50) & 0xFF
-                if key == ord('s'):
-                    if not result.valid:
-                        print('Cannot save with invalid marker detection; correct setup/tuning first.')
-                        continue
-                    setup = build_tracking_setup(roi, pivot, colour, controls, result)
-                    save_setup(SETUP_PATH, setup)
-                    print(f'Saved {SETUP_PATH}. Run calibrate.py next.')
-                    return
-                if key in (27, ord('q')) or cv2.getWindowProperty('Verify setup', cv2.WND_PROP_VISIBLE) == 0:
-                    print('Setup cancelled; previous setup unchanged.')
-                    return
+                if key in (ord('q'),27): return
         finally:
-            camera.stop()
-            cv2.destroyAllWindows()
+            camera.stop();cv2.destroyAllWindows()
 
 
 

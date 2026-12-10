@@ -1,0 +1,67 @@
+"""Four colour roles, one actual camera-control profile; current format only."""
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+import tempfile
+
+import cv2
+
+from camera_config import camera_controls_from_metadata
+from colour_processing import ColourSettings, analyse_colour, overlay_candidates
+from sensor_io import read_versioned, write_json
+
+ROLES = ('green', 'blue', 'yellow', 'red')
+PLATE_ROLES = {'thin': 'green', 'thick': 'blue'}
+
+
+@dataclass
+class MarkerProfiles:
+    green: ColourSettings = field(default_factory=ColourSettings)
+    blue: ColourSettings = field(default_factory=lambda: ColourSettings((100, 100, 100), (130, 255, 255)))
+    yellow: ColourSettings = field(default_factory=lambda: ColourSettings((20, 100, 100), (34, 255, 255)))
+    red: ColourSettings = field(default_factory=lambda: ColourSettings((170, 100, 100), (10, 255, 255)))
+    controls: dict | None = None
+
+    @property
+    def roles(self):
+        return {role: getattr(self, role) for role in ROLES}
+
+    def payload(self):
+        return {role: asdict(settings) for role, settings in self.roles.items()}
+
+
+def profiles_from_payload(payload, controls=None):
+    if not isinstance(payload, dict) or set(payload) != set(ROLES):
+        raise ValueError('Colour tuning requires green, blue, yellow and red profiles.')
+    try:
+        return MarkerProfiles(**{role: ColourSettings(**payload[role]) for role in ROLES}, controls=controls)
+    except (TypeError, KeyError) as error:
+        raise ValueError('Invalid colour tuning profiles.') from error
+
+
+def save_marker_profiles(path, profiles, metadata, locked):
+    controls = camera_controls_from_metadata(metadata)
+    write_json(path, dict(version=2, roles=profiles.payload(), controls=controls,
+                          controls_locked=bool(locked)))
+
+
+def load_marker_profiles(path):
+    payload = read_versioned(path)
+    controls = camera_controls_from_metadata(payload.get('controls'))
+    return profiles_from_payload(payload.get('roles'), controls)
+
+
+def save_diagnostics(folder, frame, profiles, active_role, metadata, locked):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    destination = Path(tempfile.mkdtemp(prefix='markers_', dir=folder))
+    images = {'original.png': frame}
+    for role, settings in profiles.roles.items():
+        result = analyse_colour(frame, settings)
+        images[f'{role}_mask.png'] = result.mask
+        images[f'{role}_candidates.png'] = overlay_candidates(frame, result)
+    for name, image in images.items():
+        if not cv2.imwrite(str(destination / name), image):
+            raise OSError(f'Could not write {name}')
+    save_marker_profiles(destination / 'settings.json', profiles, metadata, locked)
+    write_json(destination / 'capture.json', {'active_role': active_role, 'metadata': metadata})
+    return destination

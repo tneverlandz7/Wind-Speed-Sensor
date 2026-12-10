@@ -12,8 +12,8 @@ import cv2
 import numpy as np
 
 from camera_config import FRAME_DURATION_US, capture_frame, configure_camera, lock_current_controls
-from colour_processing import (ColourSettings, analyse_colour, load_settings,
-                               overlay_candidates, save_settings, save_snapshot)
+from colour_processing import ColourSettings, analyse_colour, overlay_candidates
+from marker_profiles import MarkerProfiles, ROLES, load_marker_profiles, save_marker_profiles, save_diagnostics
 
 ROOT = Path(__file__).resolve().parent
 PREVIEW = 'Original | HSV mask | Candidates'
@@ -63,7 +63,8 @@ def build_preview(frame, result, status, panel_width=444):
     image_row = np.hstack((original, mask, overlay))
     heading = np.zeros((32, image_row.shape[1], 3), np.uint8)
     footer = np.zeros_like(heading)
-    for index, label in enumerate(('Original', 'HSV mask', result.status)):
+    candidate_label = f'{result.status} | groups {len(result.tentative_groups)}'
+    for index, label in enumerate(('Original', 'HSV mask', candidate_label)):
         cv2.putText(heading, label, (index * panel_width + 8, 23),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
     cv2.putText(footer, status, (8, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.43,
@@ -88,9 +89,17 @@ def _read_controls(ui):
     return settings, max(1, values[9]), max(1.0, values[10] / 10)
 
 
+def _show_role_sliders(ui, settings):
+    values = (*settings.lower, *settings.upper, settings.min_area, int(settings.cleanup), settings.close_gap)
+    for (name, _), value in zip(SLIDERS, values):
+        ui.setTrackbarPos(name, CONTROLS, value)
+
+
 def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.monotonic):
     settings_path = Path(settings_path)
-    settings = load_settings(settings_path) if settings_path.exists() else ColourSettings()
+    profiles = load_marker_profiles(settings_path) if settings_path.exists() else MarkerProfiles()
+    active = 'green'
+    settings = profiles.green
     locked = False
     last_manual = None
     controls_settle_until = 0
@@ -104,13 +113,15 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
         next_display = 0
         performance = 'Waiting for first performance report'
         print('Wait for exposure/white balance to settle, then tune HSV. H low > high wraps red.')
-        print('q quit | s save tuning | p snapshot | l freeze current exposure/gain/WB | a auto')
+        print('1 green/thin | 2 blue/thick | 3 yellow/pivot | 4 red/reference')
+        print('q quit | s save ALL roles | p snapshots | l freeze actual controls | a auto')
         while True:
             frame, metadata = capture_frame(camera)
             now = clock()
             show = now >= next_display
             if show:
                 settings, exposure, gain = _read_controls(ui)
+                setattr(profiles, active, settings)
                 manual = (exposure, gain)
                 if locked and manual != last_manual:
                     updates = {}
@@ -138,7 +149,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
             actual_exposure = metadata.get('ExposureTime', '?')
             actual_gain = metadata.get('AnalogueGain', '?')
             ui.imshow(PREVIEW, build_preview(frame, result,
-                      f'{mode} Exposure {actual_exposure} us Gain {actual_gain} | {performance}'))
+                      f'{active.upper()} colour candidates | {mode} Exposure {actual_exposure} us Gain {actual_gain} | {performance}'))
             key = ui.waitKey(1) & 0xFF
             if key == ord('q'):
                 break
@@ -147,7 +158,12 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                 break
             if ui.getWindowProperty(CONTROLS, cv2.WND_PROP_VISIBLE) == 0:
                 break
-            if key == ord('l'):
+            if key in tuple(map(ord, '1234')):
+                active = ROLES[key - ord('1')]
+                settings = profiles.roles[active]
+                _show_role_sliders(ui, settings)
+                print(f'Tuning {active}: colour candidates only; templates are learned during setup.')
+            elif key == ord('l'):
                 try:
                     controls = lock_current_controls(camera, metadata)
                 except ValueError as error:
@@ -172,10 +188,10 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                         if locked and now < controls_settle_until:
                             print('Camera controls are settling; wait one second and press s again.')
                             continue
-                        save_settings(settings_path, settings, metadata, locked)
+                        save_marker_profiles(settings_path, profiles, metadata, locked)
                         print(f'Saved tuning: {settings_path}')
                     else:
-                        destination = save_snapshot(snapshots_dir, frame, result, settings, metadata, locked)
+                        destination = save_diagnostics(snapshots_dir, frame, profiles, active, metadata, locked)
                         print(f'Saved snapshot: {destination}')
                 except (OSError, ValueError, cv2.error) as error:
                     print(f'Could not save: {error}')

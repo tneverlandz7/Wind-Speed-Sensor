@@ -1,0 +1,228 @@
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def scene(angle=0, split=False, partial=False):
+    # Independent image geometry: pivot(100,160), reference(100,40),
+    # moving rectangle centre(220,160), size40x20; rotate the whole rigid marker.
+    mask = np.zeros((320, 360), np.uint8)
+    corners = np.array([[200,150],[240,150],[240,170],[200,170]], np.float64)
+    theta = np.deg2rad(angle)
+    matrix = np.array([[np.cos(theta),-np.sin(theta)],[np.sin(theta),np.cos(theta)]])
+    corners = (corners-(100,160)) @ matrix.T+(100,160)
+    cv2.fillConvexPoly(mask, np.round(corners).astype(np.int32),255)
+    if split:
+        mask[:,219:222]=0
+    if partial:
+        mask[:, :218]=0
+    return mask, (100.,160.), (100.,40.)
+
+
+class RectangleTests(unittest.TestCase):
+    def test_short_radius_rasterised_occlusion_does_not_get_a_full_fit(self):
+        api = self.api()
+        pivot, reference = (115, 115), (115, 50)
+        full = np.zeros((230, 230), np.uint8)
+        cv2.fillConvexPoly(full, np.array([[132,118],[146,111],[151,122],[137,129]]), 255)
+        raw = np.zeros_like(full)
+        cv2.fillConvexPoly(raw, np.array([[101,104],[86,103],[87,91],[102,92]]), 255)
+        fit = api.fit_rectangular_marker(raw, raw, pivot, reference,
+                                         api.learn_marker_template(full, pivot, reference), (0, 0, 230, 230))
+        if fit.valid:
+            self.assertAlmostEqual(fit.angle_deg, 48.5571, delta=1)
+
+    def test_occlusion_edge_cannot_create_a_confident_wrong_angle(self):
+        api = self.api()
+        pivot, reference = (155, 155), (155, 70)
+        full = np.zeros((310, 310), np.uint8)
+        cv2.fillConvexPoly(full, np.array([[284,98],[293,124],[270,133],[260,106]]), 255)
+        template = api.learn_marker_template(full, pivot, reference)
+        template['sweep_deg'] = [-80, -60]
+        partial = np.zeros_like(full)
+        cv2.fillConvexPoly(partial, np.array([[284,100],[292,119],[269,128],[261,109]]), 255)
+        fit = api.fit_rectangular_marker(partial, partial, pivot, reference, template, (0, 0, 310, 310))
+        if fit.valid:
+            self.assertAlmostEqual(fit.angle_deg, -69.83, delta=1)
+            np.testing.assert_allclose(fit.centre, (275.15, 110.86), atol=2)
+
+    def test_identifiable_ends_are_grouped_across_a_wide_occlusion(self):
+        api = self.api()
+        pivot, reference = (100, 300), (100, 40)
+        full = np.zeros((360, 400), np.uint8)
+        full[290:311, 220:281] = 255
+        template = api.learn_marker_template(full, pivot, reference)
+        template['sweep_deg'] = [-110, -70]
+        raw = full.copy()
+        raw[:, 233:268] = 0
+        fit = api.fit_rectangular_marker(raw, raw, pivot, reference, template, (0, 0, 400, 360))
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(fit.source, 'partial')
+        self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+        np.testing.assert_allclose(fit.centre, (250, 300), atol=2)
+
+    def test_hidden_marker_skips_geometry_search(self):
+        api = self.api()
+        full, pivot, reference = scene()
+        template = api.learn_marker_template(full, pivot, reference)
+        empty = np.zeros_like(full)
+        with patch('rectangular_marker.cv2.distanceTransform', wraps=cv2.distanceTransform) as distances:
+            fit = api.fit_rectangular_marker(empty, empty, pivot, reference, template, (0, 0, 360, 320))
+        self.assertEqual(fit.status, 'not_visible')
+        distances.assert_not_called()
+
+    def test_shallow_occlusion_cannot_pass_as_a_shifted_full_rectangle(self):
+        api = self.api()
+        pivot, reference = (100, 160), (100, 40)
+        full = np.zeros((320, 360), np.uint8)
+        full[150:171, 115:136] = 255
+        template = api.learn_marker_template(full, pivot, reference)
+        template['sweep_deg'] = [-100, -80]
+        for cut in (1, 2, 3):
+            with self.subTest(cut=cut):
+                raw = full.copy()
+                raw[171-cut:] = 0
+                fit = api.fit_rectangular_marker(raw, raw, pivot, reference, template, (0, 0, 360, 320))
+                if fit.valid:
+                    self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+                    self.assertEqual(fit.source, 'partial')
+
+    def test_full_marker_and_competing_partial_group_are_ambiguous(self):
+        api = self.api()
+        pivot, reference = (180, 160), (180, 90)
+        mask = np.zeros((320, 360), np.uint8)
+        mask[150:171, 280:321] = 255
+        template = api.learn_marker_template(mask, pivot, reference)
+        template['sweep_deg'] = [-95, 5]
+        mask[20:43, 170:191] = 255
+        fit = api.fit_rectangular_marker(mask, mask, pivot, reference, template, (0, 0, 360, 320))
+        self.assertFalse(fit.valid)
+        self.assertIsNone(fit.angle_deg)
+
+    def test_split_fragments_below_area_threshold_survive_grouping(self):
+        api = self.api()
+        full, pivot, reference = scene()
+        split = scene(split=True)[0]
+        split[40:53, 300:315] = 255
+        split[176:185, 215:230] = 255  # Close enough for a gap-only merger to attach it.
+        template = api.learn_marker_template(full, pivot, reference)
+        fit = api.fit_rectangular_marker(split, split, pivot, reference, template,
+                                         (0, 0, 360, 320), {'min_area': 500})
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(len(fit.fragments), 2)
+        np.testing.assert_allclose(fit.centre, (220, 160), atol=2)
+
+    def test_partial_fit_between_coarse_samples_at_large_radius(self):
+        api = self.api()
+        pivot, reference = (120, 300), (120, 100)
+        radius, angle = 450, 13.25
+        full = np.zeros((650, 720), np.uint8)
+        corners = np.array([[420, -18], [480, -18], [480, 18], [420, 18]])
+        cv2.fillConvexPoly(full, corners + pivot, 255)
+        template = api.learn_marker_template(full, pivot, reference)
+        theta = np.deg2rad(angle)
+        rotation = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+        visible = corners.copy()
+        visible[[0, 3], 0] += 23
+        partial = np.zeros_like(full)
+        cv2.fillConvexPoly(partial, np.rint(visible @ rotation.T + pivot).astype(np.int32), 255)
+        fit = api.fit_rectangular_marker(partial, partial, pivot, reference, template, (0, 0, 720, 650))
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(fit.source, 'partial')
+        self.assertAlmostEqual(fit.angle_deg, -90 - angle, delta=1)
+        np.testing.assert_allclose(fit.centre, np.array([radius, 0]) @ rotation.T + pivot, atol=2)
+
+    def test_partial_fit_survives_camera_translation_roll_and_scale(self):
+        api = self.api()
+        full, pivot, reference = scene()
+        partial, _, _ = scene(partial=True)
+        template = api.learn_marker_template(full, pivot, reference)
+        transform = cv2.getRotationMatrix2D(pivot, 12, 1.15)
+        transform[:, 2] += (14, 9)
+        transformed = cv2.warpAffine(partial, transform, (400, 340), flags=cv2.INTER_NEAREST)
+        move = lambda point: transform @ np.array((*point, 1))
+        fit = api.fit_rectangular_marker(transformed, transformed, move(pivot), move(reference),
+                                         template, (0, 0, 400, 340))
+        self.assertTrue(fit.valid, fit.status)
+        self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+        np.testing.assert_allclose(fit.centre, move((220, 160)), atol=2)
+
+    def test_filled_mask_cannot_supply_missing_raw_area(self):
+        api = self.api()
+        full, pivot, reference = scene()
+        raw = full.copy()
+        raw[:, :234] = 0
+        fit = api.fit_rectangular_marker(raw, full, pivot, reference,
+                                         api.learn_marker_template(full, pivot, reference),
+                                         (0, 0, 360, 320))
+        self.assertFalse(fit.valid)
+        self.assertIsNone(fit.angle_deg)
+
+    def test_verified_sweep_excludes_even_a_full_marker(self):
+        from rectangular_marker import learn_marker_template, fit_rectangular_marker
+        mask = np.zeros((240, 260), np.uint8)
+        mask[150:171, 180:221] = 255
+        pivot, reference = (100, 160), (100, 50)
+        template = learn_marker_template(mask, pivot, reference)
+        template['sweep_deg'] = [0, 30]
+        fit = fit_rectangular_marker(mask, mask, pivot, reference, template, (0, 0, 260, 240))
+        self.assertFalse(fit.valid)
+
+    def api(self):
+        self.assertIsNotNone(importlib.util.find_spec('rectangular_marker'), 'rectangle estimator missing')
+        import rectangular_marker
+        return rectangular_marker
+
+    def test_full_and_split_use_complete_centre(self):
+        api=self.api()
+        full,y,r=scene()
+        template=api.learn_marker_template(full,y,r)
+        for raw in (full,scene(split=True)[0]):
+            fit=api.fit_rectangular_marker(raw,raw,y,r,template,(0,0,360,320))
+            self.assertTrue(fit.valid,fit.status)
+            np.testing.assert_allclose(fit.centre,(220,160),atol=2)
+
+    def test_asymmetric_partial_recovers_hidden_centre_and_reacquires(self):
+        api=self.api()
+        full,y,r=scene()
+        template=api.learn_marker_template(full,y,r)
+        partial=scene(partial=True)[0]
+        self.assertGreater(np.where(partial)[1].mean(),225)
+        fit=api.fit_rectangular_marker(partial,partial,y,r,template,(0,0,360,320))
+        self.assertTrue(fit.valid,fit.status)
+        np.testing.assert_allclose(fit.centre,(220,160),atol=2)
+        self.assertEqual(fit.source,'partial')
+
+    def test_sliver_hidden_and_crop_are_not_measurements(self):
+        api=self.api()
+        full,y,r=scene()
+        template=api.learn_marker_template(full,y,r)
+        sliver=full.copy(); sliver[:,:237]=0
+        for raw,roi in ((sliver,(0,0,360,320)),(np.zeros_like(full),(0,0,360,320)),(full,(0,0,225,320))):
+            fit=api.fit_rectangular_marker(raw,raw,y,r,template,roi)
+            self.assertFalse(fit.valid)
+            self.assertIsNone(fit.centre)
+
+    def test_rotated_marker_and_duplicate_groups(self):
+        api=self.api()
+        full,y,r=scene()
+        template=api.learn_marker_template(full,y,r)
+        rotated,_,_=scene(17.25)
+        fit=api.fit_rectangular_marker(rotated,rotated,y,r,template,(0,0,360,320))
+        self.assertTrue(fit.valid,fit.status)
+        expected=(100+120*np.cos(np.deg2rad(17.25)),160+120*np.sin(np.deg2rad(17.25)))
+        np.testing.assert_allclose(fit.centre,expected,atol=2)
+        duplicate=np.maximum(full,scene(-40)[0])
+        fit=api.fit_rectangular_marker(duplicate,duplicate,y,r,template,(0,0,360,320))
+        self.assertFalse(fit.valid)
+        self.assertIn('ambiguous',fit.status)
+
+
+if __name__=='__main__': unittest.main()
