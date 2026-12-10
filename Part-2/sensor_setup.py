@@ -14,7 +14,8 @@ from marker_profiles import DISPLAY_COLOURS, MARKER_COLOURS_BGR, PLATE_ROLES, lo
 from rectangular_marker import learn_marker_template, reference_angle
 from reference_config import (build_assembly_profile,
                               make_reference_setup, project_reference_roi, realign_reference_setup)
-from sensor_runtime import (angular_difference, check_session_zero, highlight_colour_matches,
+from sensor_runtime import (LIVE_ZERO_DURATION_SECONDS, LIVE_ZERO_MIN_SAMPLES,
+                            angular_difference, check_session_zero, highlight_colour_matches,
                             render_observation, summarise_observations)
 from plate_calibration import load_bundle
 from reference_tracking import detect_reference_markers
@@ -115,10 +116,10 @@ def begin_setup_preview(camera, tuning_path):
     return saved
 
 
-def angle_statistics(angles, total_samples, *, min_valid_fraction=0.9):
+def angle_statistics(angles, total_samples, *, min_valid_fraction=0.9, min_samples=30):
     rows = [dict(raw_angle_deg=angle, angle_deg=angle, status='ok') for angle in angles]
     rows.extend(dict(status='not_visible') for _ in range(total_samples - len(rows)))
-    return summarise_observations(rows, min_valid_fraction=min_valid_fraction)
+    return summarise_observations(rows, min_samples=min_samples, min_valid_fraction=min_valid_fraction)
 
 
 def validate_template_stability(angles, total_samples):
@@ -225,9 +226,12 @@ def capture_zero_evidence(camera, setup, config, plate, *, fixed_references=Fals
                f'{plate}_status': observation.status}
         return observation.reference_angle_deg, render_observation(frame, result, setup, row)
 
-    samples = capture_stable_angles(camera, observe, f'{plate} zero check | q cancels')
-    stats = angle_statistics([angle for angle in samples if angle is not None], len(samples))
-    return dict(stats, setup_id=setup['setup_id'], measured_at_epoch_s=time.time())
+    duration = LIVE_ZERO_DURATION_SECONDS if fixed_references else 5.0
+    minimum = LIVE_ZERO_MIN_SAMPLES if fixed_references else 30
+    samples = capture_stable_angles(camera, observe, f'{plate} zero check ({duration:g} s) | q cancels',
+                                    duration=duration)
+    stats = angle_statistics([angle for angle in samples if angle is not None], len(samples), min_samples=minimum)
+    return dict(stats, setup_id=setup['setup_id'], measured_at_epoch_s=time.time(), capture_duration_s=duration)
 
 
 def capture_alignment_zeros(camera, setup, config, previous_setup):

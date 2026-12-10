@@ -8,7 +8,7 @@ import cv2
 from calibration_timing import FrameEpochClock
 from plate_calibration import load_bundle, save_bundle
 from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, write_json
-from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, apply_plate_models,
+from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, angular_difference, apply_plate_models,
                             check_session_zero, new_run_folder, render_observation, start_camera)
 from sensor_setup import CaptureCancelled, acquire_run_alignment, capture_zero_evidence
 
@@ -78,7 +78,13 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                         setup['zero_checks'] = dict(setup.get('zero_checks', {}), thick=evidence)
                         write_json(folder / 'setup.json', setup)
                         zero_ready['thick'] = check_session_zero(setup, bundle, curves['thick'])
-                        print('Zero check passed.' if zero_ready['thick'] else 'Zero check failed. Press z to retry.')
+                        if zero_ready['thick']:
+                            print('Zero check passed.')
+                        else:
+                            mean = evidence['mean_angle_deg']
+                            offset = 'unavailable' if mean is None else f"{angular_difference(mean, baselines['thick']):+.2f} deg"
+                            print(f"Zero check failed. Valid frames {evidence['valid_count']}/{evidence['sample_count']}, "
+                                  f"angle standard deviation {evidence['std_angle_deg']}, offset {offset}. Press z to retry.")
         closed_cleanly = True
     except KeyboardInterrupt:
         closed_cleanly = True

@@ -28,6 +28,8 @@ CSV_FIELDS = (
     'skipped_frames', 'processing_ms',
 )
 MODEL_FIELDS = ('thick_wind_speed_m_s', 'thick_model_status')
+LIVE_ZERO_DURATION_SECONDS = 2.0
+LIVE_ZERO_MIN_SAMPLES = 10
 
 
 def angular_difference(angle, baseline):
@@ -62,8 +64,10 @@ def check_session_zero(setup, bundle, curve):
     count = evidence.get('valid_count')
     fraction = evidence.get('valid_fraction')
     std = evidence.get('std_angle_deg')
+    short_live_check = evidence is check and evidence.get('capture_duration_s') == LIVE_ZERO_DURATION_SECONDS
+    min_samples = LIVE_ZERO_MIN_SAMPLES if short_live_check else 30
     return (
-        type(count) is int and count >= 30
+        type(count) is int and count >= min_samples
         and type(fraction) in (int, float) and .9 <= fraction <= 1
         and type(std) in (int, float) and 0 <= std <= 1
         and type(angle) in (int, float) and math.isfinite(angle)

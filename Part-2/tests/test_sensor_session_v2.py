@@ -138,7 +138,8 @@ class SensorSessionV2Tests(unittest.TestCase):
         angles = iter((None, -95))
 
         def zero_samples(camera, observe, title, **kwargs):
-            return [next(angles)] * 32
+            self.assertEqual(kwargs.get('duration'), 2)
+            return [next(angles)] * 10
 
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -156,6 +157,8 @@ class SensorSessionV2Tests(unittest.TestCase):
             saved = json.loads((path.parent / 'setup.json').read_text())
         self.assertEqual([row['thick_wind_speed_m_s'] for row in rows], ['', '', '5.0'])
         self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -95)
+        self.assertEqual(saved['zero_checks']['thick']['valid_count'], 10)
+        self.assertTrue(saved['zero_checks']['thick']['quality_ok'])
         self.assertNotIn('zero_checks', setup)
 
     def test_measurement_csv_records_exposure_epoch_when_given_pi_clock(self):
