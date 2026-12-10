@@ -48,6 +48,21 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(moved['session_geometry']['roi_corners'], bounds)
             self.assertEqual(moved['plate_ids'], original['plate_ids'])
 
+    def test_startup_projects_crop_from_original_geometry_after_roll_or_scale(self):
+        api = self.api()
+        base = profile_fixture()
+        setup = api.make_reference_setup(base['profile'],
+                                        dict(base['session_geometry'], roi=[80, 20, 160, 160], roi_corners=None))
+        near = dict(yellow=(101, 160), red=(101, 40))
+        self.assertIs(api.realign_reference_setup(setup, near), setup)
+        rolled = api.realign_reference_setup(setup, dict(yellow=(160, 100), red=(280, 100)))
+        self.assertEqual(rolled['session_geometry']['roi'], [140, 80, 160, 160])
+        scaled = api.realign_reference_setup(rolled, dict(yellow=(120, 180), red=(120, 30)))
+        self.assertEqual(scaled['session_geometry']['roi'], [95, 5, 200, 200])
+        self.assertEqual(scaled['session_geometry']['roi_corners'], setup['session_geometry']['roi_corners'])
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            api.realign_reference_setup(setup, dict(yellow=(250, 160), red=(250, 40)))
+
     def api(self):
         self.assertIsNotNone(importlib.util.find_spec('reference_config'),'assembly configuration missing')
         import reference_config

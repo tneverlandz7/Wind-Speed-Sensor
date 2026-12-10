@@ -144,3 +144,16 @@ def _setup_id(setup):
     return fingerprint(dict(profile_id=setup['profile_id'],
         session_geometry=setup['session_geometry'], calibration_ranges=setup['calibration_ranges'],
         angle_convention=setup['angle_convention']))
+
+
+def realign_reference_setup(saved_setup, centres):
+    """Build a run setup from the original crop and today's fixed markers."""
+    geometry = saved_setup['session_geometry']
+    tolerance = max(2., .01 * math.dist(geometry['yellow'], geometry['red']))
+    if all(math.dist(geometry[role], centres[role]) <= tolerance for role in ('yellow', 'red')):
+        return saved_setup
+    frame_size = saved_setup['profile']['shared']['camera']['frame_size']
+    roi = (0, 0, *frame_size)
+    if saved_setup['crop_enabled']:
+        roi = project_reference_roi(geometry['roi_corners'], centres['yellow'], centres['red'], frame_size)
+    return make_reference_setup(saved_setup['profile'], dict(geometry, **centres, roi=roi))

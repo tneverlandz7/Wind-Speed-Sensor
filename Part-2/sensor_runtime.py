@@ -14,7 +14,7 @@ from camera_config import capture_frame, configure_camera, require_frame_period
 from calibration_timing import finite_number
 from colour_test import FrameStats
 from marker_profiles import MARKER_COLOURS_BGR, PLATE_ROLES
-from reference_tracking import detect_reference_markers
+from reference_tracking import box_centre, detect_reference_markers, visible_candidate_box
 from sensor_config import tracking_config, write_json
 from sensor_io import fingerprint
 
@@ -110,11 +110,12 @@ def start_camera(camera, setup):
 
 
 class SensorSession:
-    def __init__(self, camera, setup, epoch_clock=None):
+    def __init__(self, camera, setup, epoch_clock=None, *, fixed_references=False):
         self.camera = camera
         self.setup = setup
         self.config = tracking_config(setup)
         self.epoch_clock = epoch_clock
+        self.fixed_references = fixed_references
         self.report_performance = True
         self.begin_segment()
 
@@ -129,7 +130,8 @@ class SensorSession:
         frame, metadata = capture_frame(self.camera)
         receipt_epoch = time.time()
         before = time.monotonic()
-        result = detect_reference_markers(frame, self.config)
+        result = detect_reference_markers(frame, self.config, use_visible_candidate=True,
+                                          fixed_references=self.fixed_references)
         processing = time.monotonic() - before
         timestamp = metadata['SensorTimestamp']
         if self.first_timestamp is None:
@@ -171,7 +173,7 @@ class SensorSession:
                         prefix+'status': observation.status,
                         prefix+'source': observation.fit.source if observation.fit else None})
             for field in FIT_FIELDS:
-                row[prefix + field] = getattr(observation.fit, field) if observation.valid else None
+                row[prefix + field] = getattr(observation.fit, field) if observation.valid and observation.fit else None
         return row, frame, result
 
 
@@ -183,32 +185,12 @@ def highlight_colour_matches(view, raw_masks):
     view[matches] = view[matches] // 2 + np.array((127, 0, 127), dtype=np.uint8)
 
 
-def _preview_candidate_box(mask, pivot, span, template):
-    """Rank visible candidates for display only, using soft geometry preferences."""
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        return None
-    if pivot is None or span is None or template is None:
-        return cv2.boundingRect(max(contours, key=cv2.contourArea))
-    expected_area = template['area_ratio'] * span ** 2
-    expected_radius = template['radius_ratio'] * span
-
-    def priority(contour):
-        x, y, w, h = cv2.boundingRect(contour)
-        centre = (x + (w - 1) / 2, y + (h - 1) / 2)
-        area_error = abs(math.log((cv2.contourArea(contour) + 1) / (expected_area + 1)))
-        radius_error = abs(math.dist(centre, pivot) - expected_radius) / max(1, .1 * expected_radius)
-        return area_error + radius_error
-
-    return cv2.boundingRect(min(contours, key=priority))
-
-
 def _draw_candidate(view, box, pivot, scale):
     colour = (0, 165, 255)
     x, y, w, h = box
     left = (round(x * scale), round(y * scale))
     right = (round((x + w - 1) * scale), round((y + h - 1) * scale))
-    centre = (round((x + (w - 1) / 2) * scale), round((y + (h - 1) / 2) * scale))
+    centre = tuple(round(value * scale) for value in box_centre(box))
     cv2.rectangle(view, left, right, colour, 1)
     if pivot is not None:
         start = np.asarray(pivot) * scale
@@ -244,7 +226,9 @@ def render_observation(frame, result, setup, row, message=''):
         obs=result.plates.get(plate)
         if obs is None: continue
         pivot = result.references.get('yellow', {}).get('centre')
-        if obs.centre:
+        if obs.candidate_box is not None:
+            _draw_candidate(view, obs.candidate_box, pivot, scale)
+        elif obs.centre:
             p=tuple(round(v*scale) for v in obs.centre)
             cv2.circle(view,p,5,color,-1)
             if pivot: cv2.line(view,tuple(round(v*scale) for v in pivot),p,color,2)
@@ -252,11 +236,9 @@ def render_observation(frame, result, setup, row, message=''):
                 box_colour = (0, 200, 255) if obs.fit.source == 'partial' else color
                 cv2.polylines(view,[np.round(np.array(obs.fit.corners)*scale).astype(np.int32)],True,box_colour,1)
         elif role in result.masks:
-            mask = result.masks[role]
-            if not cv2.countNonZero(mask):
-                mask = result.raw_masks[role]
             template = setup.get('profile', {}).get('plates', {}).get(plate, {}).get('template')
-            box = _preview_candidate_box(mask, pivot, result.reference_span, template)
+            box = visible_candidate_box(result.masks[role], result.raw_masks[role],
+                                        pivot, result.reference_span, template)
             if box is not None:
                 _draw_candidate(view, box, pivot, scale)
                 provisional.add(plate)

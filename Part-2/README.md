@@ -183,10 +183,13 @@ the pivot that the possible midpoint error stays within roughly one degree.
 The preview labels this fit `box`.
 When no fit is accepted, the preview can show why the direct box was rejected,
 including its measured dimensions or distance from the pivot.
-An amber box, dot and dashed line marked `candidate only` show the best
-visible colour match on rejected frames. Candidate ranking favours the
-learned size and distance from the pivot. The stored angle and speed remain
-blank until the tracker accepts a fit.
+An amber box, dot and dashed line show the best visible green match when
+the solid fit fails. The sweep-verification view marks it `candidate only`.
+During calibration recording and live measurement, the dashed line can
+supply the angle. It requires valid orange and red references and a green
+candidate that meets the minimum area, stays inside the crop, and falls
+inside any saved sweep limits. Live speed still uses the calibrated range
+and the existing zero check.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.
@@ -203,6 +206,12 @@ CSV onto the Pi after the experiment. Run the camera recording on the Pi:
 ```bash
 python calibrate.py
 ```
+
+At startup, `calibrate.py` finds orange and red across the full image and
+realigns the crop if the camera framing moved. It saves that alignment with
+the recording and tracks only green after the check. The signed angle is
+measured at the orange pivot, from the fixed orange-to-red line to the
+moving orange-to-green line. Keep the camera fixed during the recording.
 
 The Pi records timestamped camera detections continuously. In the **Pi
 terminal**, mark intervals with commands; they do not go in the video window.
@@ -271,16 +280,25 @@ calibration file untouched.
 python wind_sensor.py
 ```
 
+Like `calibrate.py`, `wind_sensor.py` checks orange and red once at startup
+and keeps their coordinates fixed for the run. If either marker is missing
+or unclear at startup, the program reports the problem before measuring.
+Restart if the camera or sensor moves during a run.
+
 The preview and CSV report the thick plate's angle, deflection, `thick_*`
-fit diagnostics, and speed. A hidden or ambiguous marker, a missing fixed
-reference, a failed zero check or an angle outside the curve leaves speed
-blank. At the rest angle, the status is `no measurable deflection`. Press **q**
+fit diagnostics, and speed. A missing green angle, a failed zero check or an
+angle outside the curve leaves speed blank. At the rest angle, the status
+is `no measurable deflection`. Press **q**
 in the preview or **Ctrl+C** in the terminal to stop. Runs are saved under
 `sensor_runs/`.
 
-After moving the camera, rerun setup. When prompted, capture the natural rest
-position with airflow off. A passing zero check allows reuse of a compatible
-curve. A newer accepted calibration zero can supersede an older failed check.
+If the active alignment needs a zero check, turn airflow off, wait for the
+plate to settle, then press **z** in the preview. A passing check allows reuse
+of the compatible curve and is saved with the run. Headless runs can still
+record angles while waiting for matching zero evidence. `sensor_setup.json`
+remains the original geometry. If the viewing angle changed substantially,
+verify the curve with the reference sensor because the two fixed markers
+only establish position, image rotation and scale.
 
 ## Saved and generated files
 

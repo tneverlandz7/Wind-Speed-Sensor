@@ -83,7 +83,7 @@ class WindowRecorder:
 
 
 def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
-                  command_source=None, epoch_clock=None, identity=None):
+                  command_source=None, epoch_clock=None, identity=None, *, fixed_references=False):
     sheet_id = sheet_identity(sheet_profile)
     epoch_clock = FrameEpochClock() if epoch_clock is None else epoch_clock
     identity = pi_identity() if identity is None else identity
@@ -103,7 +103,7 @@ def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
                     clock_anchor=epoch_clock.anchor,
                     started_epoch_s=epoch_clock.anchor['epoch_ns'] / 1e9, sample_count=0)
     write_json(folder / 'run.json', metadata)
-    session = SensorSession(camera, setup, epoch_clock=epoch_clock)
+    session = SensorSession(camera, setup, epoch_clock=epoch_clock, fixed_references=fixed_references)
     session.report_performance = False
     display_at = check_at = 0.0
     windows = None

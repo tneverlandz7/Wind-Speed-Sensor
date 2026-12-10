@@ -13,7 +13,7 @@ from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, 
 from marker_profiles import DISPLAY_COLOURS, MARKER_COLOURS_BGR, PLATE_ROLES, load_marker_profiles
 from rectangular_marker import learn_marker_template, reference_angle
 from reference_config import (build_assembly_profile,
-                              make_reference_setup, project_reference_roi)
+                              make_reference_setup, project_reference_roi, realign_reference_setup)
 from sensor_runtime import (angular_difference, check_session_zero, highlight_colour_matches,
                             render_observation, summarise_observations)
 from plate_calibration import load_bundle
@@ -28,6 +28,10 @@ FIXED_ROLES = ('yellow', 'red')
 
 class TemplateCaptureError(ValueError):
     """The stationary marker capture can be repeated without losing alignment."""
+
+
+class CaptureCancelled(KeyboardInterrupt):
+    """The operator cancelled a capture with a preview key."""
 
 
 def _candidate_contours(mask, min_area):
@@ -121,7 +125,7 @@ def validate_template_stability(angles, total_samples):
     return angle_statistics(angles, total_samples, min_valid_fraction=MARKER_MIN_VALID_FRACTION)['quality_ok']
 
 
-def capture_stable_angles(camera, observe, title, duration=5.0):
+def capture_stable_angles(camera, observe, title, duration=5.0, *, preview=True):
     """Collect a stationary pose with live feedback and a cancellable preview."""
     samples = []
     deadline = time.monotonic() + duration
@@ -130,11 +134,13 @@ def capture_stable_angles(camera, observe, title, duration=5.0):
             frame, _ = capture_frame(camera)
             sample, view = observe(frame)
             samples.append(sample)
-            cv2.imshow(title, view)
-            if cv2.waitKey(1) & 0xff in (27, ord('q')):
-                raise KeyboardInterrupt
+            if preview:
+                cv2.imshow(title, view)
+                if cv2.waitKey(1) & 0xff in (27, ord('q')):
+                    raise CaptureCancelled
     finally:
-        cv2.destroyWindow(title)
+        if preview and samples:
+            cv2.destroyWindow(title)
     return samples
 
 
@@ -210,6 +216,20 @@ def capture_template(camera, profiles, role, roi, refs):
     return min(valid, key=lambda sample: abs(sample[1]['area_ratio'] - median))[1]
 
 
+def capture_zero_evidence(camera, setup, config, plate, *, fixed_references=False):
+    def observe(frame):
+        result = detect_reference_markers(frame, config, fixed_references=fixed_references,
+                                          use_visible_candidate=fixed_references)
+        observation = result.plates[plate]
+        row = {f'{plate}_reference_angle_deg': observation.reference_angle_deg,
+               f'{plate}_status': observation.status}
+        return observation.reference_angle_deg, render_observation(frame, result, setup, row)
+
+    samples = capture_stable_angles(camera, observe, f'{plate} zero check | q cancels')
+    stats = angle_statistics([angle for angle in samples if angle is not None], len(samples))
+    return dict(stats, setup_id=setup['setup_id'], measured_at_epoch_s=time.time())
+
+
 def capture_alignment_zeros(camera, setup, config, previous_setup):
     try:
         bundle = load_bundle(MODEL_PATH, setup, keep_compatible=True)
@@ -228,19 +248,11 @@ def capture_alignment_zeros(camera, setup, config, previous_setup):
             continue
         answer = input(f'Turn airflow off and expose the {plate} marker at natural rest. '
                        'Press Enter to check for five seconds, or type skip: ').strip().lower()
-        angles = []
-        samples = []
         if answer == '':
-            def observe(frame):
-                result = detect_reference_markers(frame, config)
-                angle = result.plates[plate].reference_angle_deg
-                row = {f'{plate}_reference_angle_deg': angle, f'{plate}_status': result.plates[plate].status}
-                return angle, render_observation(frame, result, setup, row)
-            samples = capture_stable_angles(camera, observe, f'{plate} zero check | q cancels')
-            angles = [angle for angle in samples if angle is not None]
-        stats = angle_statistics(angles, len(samples))
-        setup.setdefault('zero_checks', {})[plate] = dict(
-            stats, setup_id=setup['setup_id'], measured_at_epoch_s=time.time())
+            evidence = capture_zero_evidence(camera, setup, config, plate)
+        else:
+            evidence = dict(angle_statistics([], 0), setup_id=setup['setup_id'], measured_at_epoch_s=time.time())
+        setup.setdefault('zero_checks', {})[plate] = evidence
         if not check_session_zero(setup, bundle, curve):
             print(f'{plate} has no passing zero check. Its angles remain available for calibration.')
 
@@ -288,22 +300,23 @@ def _fixed_centres_from_masks(masks, settings, roi):
     return found,{role:area/(span*span) for role,area in areas.items()}
 
 
-def capture_reference_alignment(camera, profiles, frame_size):
+def capture_reference_alignment(camera, profiles, frame_size, *, preview=True, expected_areas=None):
     """Acquire complete fixed references from a stable full-frame batch."""
     full_roi = (0, 0, *frame_size)
     settings = profiles.roles
 
     def observe(frame):
         masks = _setup_masks(frame, settings, FIXED_ROLES, full_roi)
-        view = _render_setup_preview(frame, masks, settings, full_roi)
+        view = _render_setup_preview(frame, masks, settings, full_roi) if preview else None
         try:
             return _fixed_centres_from_masks(masks, settings, full_roi), view
         except ValueError:
             return None, view
 
+    preview_args = {} if preview else {'preview': False}
     samples = capture_stable_angles(
         camera, observe, f'Keep both fixed markers visible for {MARKER_CAPTURE_SECONDS:g} s | q cancels',
-        duration=MARKER_CAPTURE_SECONDS,
+        duration=MARKER_CAPTURE_SECONDS, **preview_args,
     )
     valid = [sample for sample in samples if sample is not None]
     error = (f'Need a stable, unambiguous orange pivot and red reference for {MARKER_CAPTURE_SECONDS:g} seconds. '
@@ -324,7 +337,21 @@ def capture_reference_alignment(camera, profiles, frame_size):
     stats = angle_statistics(angles, len(samples), min_valid_fraction=MARKER_MIN_VALID_FRACTION)
     if span < 50 or not stats['quality_ok']:
         raise ValueError(error)
+    for role, expected in (expected_areas or {}).items():
+        if not .75 <= ratios[role] / expected <= 1.25:
+            raise ValueError(f'{DISPLAY_COLOURS[role]} reference area changed. Check marker and camera view.')
     return refs, ratios
+
+
+def acquire_run_alignment(camera, setup, *, preview):
+    config = tracking_config(setup)
+    frame_size = setup['profile']['shared']['camera']['frame_size']
+    print('Checking orange and red references. Keep the camera still.')
+    centres, _ = capture_reference_alignment(camera, config.profiles, frame_size,
+                                             preview=preview, expected_areas=config.fixed_area_ratios)
+    active = realign_reference_setup(setup, centres)
+    print(f"Reference alignment {'verified' if active is setup else 'updated for this run'}.")
+    return active
 
 
 def main():

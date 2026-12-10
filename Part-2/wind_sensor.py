@@ -10,12 +10,15 @@ from plate_calibration import load_bundle, save_bundle
 from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, write_json
 from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, apply_plate_models,
                             check_session_zero, new_run_folder, render_observation, start_camera)
+from sensor_setup import CaptureCancelled, acquire_run_alignment, capture_zero_evidence
 
 # Set False to measure without desktop drawing overhead; stop with Ctrl+C.
 SHOW_PREVIEW = True
 
 
-def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None):
+def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None,
+               fixed_references=False):
+    setup = dict(setup)
     curves = bundle['curves']
     zero_ready = {plate: check_session_zero(setup, bundle, curve) for plate, curve in curves.items()}
     baselines = {plate: curve.baseline_angle for plate, curve in curves.items()}
@@ -23,10 +26,12 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
     write_json(folder / 'setup.json', setup)
     save_bundle(folder / 'calibration.json', bundle)
     path = folder / 'readings.csv'
-    session = SensorSession(camera, setup, epoch_clock=epoch_clock)
+    session = SensorSession(camera, setup, epoch_clock=epoch_clock, fixed_references=fixed_references)
     print(f'Logging to {path}')
     print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['session_geometry']['roi']}")
     print('Reporting the green thick plate. Unavailable angles show no speed.')
+    if preview and fixed_references and not zero_ready.get('thick'):
+        print('Zero check required. Turn airflow off, let the plate settle, then press z in the preview.')
     display_at = last_status_at = 0
     count = 0
     closed_cleanly = False
@@ -54,11 +59,26 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                     print(' | '.join(parts))
                 if preview and now >= display_at:
                     display_at = now + 0.1
-                    cv2.imshow(WINDOW, render_observation(frame, result, setup, row, session.last_report))
-                    if cv2.waitKey(1) & 0xFF == ord('q'):
+                    message = session.last_report
+                    if fixed_references and not zero_ready.get('thick'):
+                        message = 'Zero check required | airflow off and plate settled | z to check'
+                    cv2.imshow(WINDOW, render_observation(frame, result, setup, row, message))
+                    key = cv2.waitKey(1) & 0xFF
+                    if key == ord('q'):
                         break
                     if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) == 0:
                         break
+                    if key == ord('z') and fixed_references and 'thick' in curves and not zero_ready['thick']:
+                        try:
+                            evidence = capture_zero_evidence(camera, setup, session.config, 'thick',
+                                                             fixed_references=True)
+                        except CaptureCancelled:
+                            print('Zero check cancelled. Press z to retry.')
+                            continue
+                        setup['zero_checks'] = dict(setup.get('zero_checks', {}), thick=evidence)
+                        write_json(folder / 'setup.json', setup)
+                        zero_ready['thick'] = check_session_zero(setup, bundle, curves['thick'])
+                        print('Zero check passed.' if zero_ready['thick'] else 'Zero check failed. Press z to retry.')
         closed_cleanly = True
     except KeyboardInterrupt:
         closed_cleanly = True
@@ -79,16 +99,19 @@ def main():
     if 'thick' not in bundle['curves']:
         raise ValueError('No thick plate calibration curve. Run calibration first.')
     print(f"Setup {setup['setup_id'][:12]} | calibrated thick plate")
-    print('Check that the same assembly, markers, camera alignment and lighting are installed.')
+    print('Check that the same assembly, markers and lighting are installed.')
     print('If physical geometry moved, repeat setup and calibration. This software cannot detect every change.')
     from picamera2 import Picamera2
     with Picamera2() as camera:
         try:
             start_camera(camera, setup)
-            run_sensor(camera, setup, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock())
+            active = acquire_run_alignment(camera, setup, preview=SHOW_PREVIEW)
+            run_sensor(camera, active, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock(),
+                       fixed_references=True)
         finally:
             camera.stop()
-            cv2.destroyAllWindows()
+            if SHOW_PREVIEW:
+                cv2.destroyAllWindows()
 
 
 if __name__ == '__main__':

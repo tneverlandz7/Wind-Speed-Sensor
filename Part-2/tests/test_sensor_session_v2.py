@@ -1,10 +1,15 @@
 import csv
+from contextlib import nullcontext
 import io
+import json
 import sys
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from dataclasses import replace
+from itertools import count
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -17,8 +22,10 @@ from test_reference_tracking import assembly
 from test_reference_tracking import templates
 from calibration_recording import run_recording
 from marker_profiles import MarkerProfiles
+from plate_calibration import PlateCurve
 from reference_config import build_assembly_profile, make_reference_setup
 from reference_tracking import detect_reference_markers
+import sensor_setup
 from wind_sensor import run_sensor
 
 
@@ -53,7 +60,104 @@ class SingleFrameCamera(Camera):
         return super().capture_request()
 
 
+def rejected_size_frame():
+    frame = assembly()
+    frame[140:181, 200:241] = (0, 255, 0)
+    frame[22:48, 240:318] = (0, 255, 0)  # Larger green patch away from the plate's path.
+    return frame
+
+
 class SensorSessionV2Tests(unittest.TestCase):
+    def test_startup_realigns_crop_and_tracks_green_after_references_are_covered(self):
+        original = profile_fixture()
+        setup = make_reference_setup(original['profile'],
+                                     dict(original['session_geometry'], roi=[70, 20, 190, 220], roi_corners=None))
+        setup['zero_checks'] = {'thick': {'setup_id': setup['setup_id']}}
+        frame = np.roll(assembly(), 100, axis=1)
+
+        def acquire(camera, observe, title, **kwargs):
+            return [observe(frame)[0] for _ in range(32)]
+
+        with patch('sensor_setup.capture_stable_angles', side_effect=acquire):
+            active = sensor_setup.acquire_run_alignment(None, setup, preview=False)
+        self.assertEqual(active['session_geometry']['roi'], [170, 20, 190, 220])
+        self.assertEqual(active['plate_ids'], setup['plate_ids'])
+        self.assertNotIn('zero_checks', active)
+        camera = Camera()
+        camera.frame = frame
+        frame[:, :220] = 0  # Cover both fixed markers after acquisition.
+        row, _, _ = SensorSession(camera, active, fixed_references=True).read()
+        self.assertEqual(row['yellow_x'], 200)
+        self.assertEqual(row['red_x'], 200)
+        self.assertAlmostEqual(row['thick_reference_angle_deg'], -90)
+
+    def test_calibration_entry_records_angles_and_snapshot_after_startup_realignment(self):
+        import calibrate
+
+        setup = profile_fixture()
+        startup = np.roll(assembly(), 40, axis=1)
+        camera = SingleFrameCamera()
+        camera.frame = startup.copy()
+        camera.frame[:, :160] = 0
+        camera.stop = lambda: None
+        camera_type = SimpleNamespace(Picamera2=lambda: nullcontext(camera))
+
+        def acquire(camera, observe, title, **kwargs):
+            return [observe(startup)[0]] * 30
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(sys.modules, picamera2=camera_type),
+            patch('calibrate.RUNS_DIR', Path(folder)),
+            patch('calibrate.load_setup', return_value=setup),
+            patch('calibrate.start_camera'),
+            patch('calibrate.TerminalCommands', return_value=SimpleNamespace(poll=lambda: 'stop')),
+            patch('calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
+            patch('calibration_recording.FrameEpochClock', RecordingClock),
+            patch('sensor_setup.capture_stable_angles', side_effect=acquire),
+        ):
+            run = calibrate.main(preview=False)
+            saved = json.loads((run / 'setup.json').read_text())
+            metadata = json.loads((run / 'run.json').read_text())
+            with (run / 'readings.csv').open(newline='') as stream:
+                sample = next(csv.DictReader(stream))
+        self.assertNotEqual(saved['setup_id'], setup['setup_id'])
+        self.assertEqual(saved['setup_id'], metadata['setup_id'])
+        self.assertEqual(saved['session_geometry']['red'], [140, 40])
+        self.assertEqual(float(sample['red_x']), 140)
+        self.assertAlmostEqual(float(sample['thick_reference_angle_deg']), -90)
+
+    def test_live_zero_retry_gates_speed_and_saves_passing_evidence(self):
+        setup = profile_fixture()
+        camera = Camera()
+        camera.frame = rejected_size_frame()
+        camera.frame[:, :120] = 0
+        curve = PlateCurve('thick', setup['plate_ids']['thick'], -95, (2, 8), (2, 8), 2, 8)
+        bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
+                      ranges=setup['calibration_ranges'], curves={'thick': curve})
+        angles = iter((None, -95))
+
+        def zero_samples(camera, observe, title, **kwargs):
+            return [next(angles)] * 32
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch('wind_sensor.time.monotonic', side_effect=count()),
+            patch('wind_sensor.render_observation'),
+            patch('wind_sensor.cv2.imshow'),
+            patch('wind_sensor.cv2.getWindowProperty', return_value=1),
+            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzq')),
+            patch('wind_sensor.cv2.destroyAllWindows'),
+            patch('sensor_setup.capture_stable_angles', side_effect=zero_samples),
+        ):
+            path = run_sensor(camera, setup, bundle, folder, fixed_references=True)
+            with path.open(newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            saved = json.loads((path.parent / 'setup.json').read_text())
+        self.assertEqual([row['thick_wind_speed_m_s'] for row in rows], ['', '', '5.0'])
+        self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -95)
+        self.assertNotIn('zero_checks', setup)
+
     def test_measurement_csv_records_exposure_epoch_when_given_pi_clock(self):
         setup = profile_fixture()
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
@@ -151,21 +255,55 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertGreater(red, 0)
 
     def test_preview_draws_provisional_box_and_line_for_a_rejected_size(self):
-        camera = Camera()
-        camera.frame[140:181, 200:241] = (0, 255, 0)
-        camera.frame[22:48, 240:318] = (0, 255, 0)  # Larger green patch away from the plate's path.
+        frame = rejected_size_frame()
         setup = profile_fixture()
-        row, frame, result = SensorSession(camera, setup).read()
-        view = render_observation(frame, result, setup, row)
+        result = detect_reference_markers(frame, tracking_config(setup))
+        view = render_observation(frame, result, setup, {})
 
         self.assertFalse(result.plates['thick'].valid)
-        self.assertIsNone(row['thick_reference_angle_deg'])
-        self.assertIsNone(row['thick_centre_x'])
         # The rejected box is drawn around the green pixels and a dashed
         # line connects its visible centre to orange.
         np.testing.assert_array_equal(view[-800:][400, 500], (0, 165, 255))
         np.testing.assert_array_equal(view[-800:][400, 550], (0, 165, 255))
         self.assertGreater(np.count_nonzero(np.all(view[-800:][400, 265:480] == (0, 165, 255), axis=1)), 10)
+
+    def test_recording_and_live_speed_use_the_dashed_candidate_when_the_solid_fit_fails(self):
+        setup = profile_fixture()
+        curve = PlateCurve('thick', setup['plate_ids']['thick'], -95, (2, 8), (2, 8), 2, 8)
+        zero = dict(setup_id=setup['setup_id'], mean_angle_deg=-95,
+                    valid_count=30, valid_fraction=1, std_angle_deg=0)
+        bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
+                      ranges=setup['calibration_ranges'], curves={'thick': curve},
+                      zero_evidence={'thick': zero})
+        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
+        camera = SingleFrameCamera()
+        camera.frame = rejected_size_frame()
+        row, frame, result = SensorSession(camera, setup).read()
+        view = render_observation(frame, result, setup, row)
+        np.testing.assert_array_equal(view[-800:][400, 500], (0, 165, 255))
+        np.testing.assert_array_equal(view[-800:][400, 550], (0, 165, 255))
+
+        with tempfile.TemporaryDirectory() as folder:
+            camera = SingleFrameCamera()
+            camera.frame = frame
+            recorded = run_recording(camera, setup, sheet, folder, preview=False,
+                                     command_source=lambda: 'stop', epoch_clock=RecordingClock(),
+                                     identity={'boot_id': 'test'})
+            with (recorded / 'readings.csv').open(newline='') as stream:
+                sample = next(csv.DictReader(stream))
+            self.assertEqual(sample['thick_status'], 'ok')
+            self.assertEqual(sample['thick_source'], '')
+            self.assertEqual(float(sample['thick_centre_x']), 220)
+            self.assertEqual(float(sample['thick_reference_angle_deg']), -90)
+            self.assertEqual(sample['thick_boundary_residual_px'], '')
+
+            camera = SingleFrameCamera()
+            camera.frame = frame
+            path = run_sensor(camera, setup, bundle, folder, preview=False)
+            with path.open(newline='') as stream:
+                sample = next(csv.DictReader(stream))
+            self.assertEqual(sample['thick_source'], '')
+            self.assertEqual(float(sample['thick_wind_speed_m_s']), 5)
 
     def test_one_live_session_emits_thick_plate_angle_and_exposure_time(self):
         camera=Camera()

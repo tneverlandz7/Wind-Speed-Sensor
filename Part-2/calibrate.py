@@ -10,6 +10,7 @@ from calibration_recording import run_recording, sheet_identity
 from reference_config import THICK_PLATE_MM
 from sensor_config import RUNS_DIR, load_setup, write_json
 from sensor_runtime import start_camera
+from sensor_setup import acquire_run_alignment
 
 
 def write_points(folder, points):
@@ -29,7 +30,6 @@ def main(preview=True):
     if preview and not sys.stdin.isatty():
         raise ValueError('Live calibration requires an interactive Pi desktop terminal, not piped input.')
     setup = load_setup()
-    print(f"Setup {setup['setup_id'][:12]} | Cropping {'ON' if setup['crop_enabled'] else 'OFF'}")
     print('Start the reference CSV on the laptop. Calibration will use the recorded timestamps directly.')
     print('Keep camera, pivot, marker, sheet and lighting unchanged throughout one run.')
     print('With airflow off and the plate at natural rest, record beginzero thick NAME.')
@@ -41,8 +41,10 @@ def main(preview=True):
     with Picamera2() as camera:
         try:
             start_camera(camera, setup)
-            return run_recording(camera, setup, sheet, RUNS_DIR, preview=preview,
-                                 command_source=commands.poll)
+            active = acquire_run_alignment(camera, setup, preview=preview)
+            print(f"Setup {active['setup_id'][:12]} | Cropping {'ON' if active['crop_enabled'] else 'OFF'}")
+            return run_recording(camera, active, sheet, RUNS_DIR, preview=preview,
+                                 command_source=commands.poll, fixed_references=True)
         finally:
             camera.stop()
             if preview:
