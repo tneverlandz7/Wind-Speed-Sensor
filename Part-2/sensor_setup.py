@@ -19,6 +19,10 @@ from reference_tracking import detect_reference_markers
 from sensor_io import fingerprint
 
 
+MARKER_CAPTURE_SECONDS = 2.0
+MARKER_MIN_VALID_FRACTION = 0.75
+
+
 def reusable_profile(previous_setup, profiles):
     """Find reusable shared geometry. Moving-marker tuning is checked per plate."""
     if previous_setup is None:
@@ -102,7 +106,7 @@ def angle_statistics(angles, total_samples, *, min_valid_fraction=0.9):
 
 
 def validate_template_stability(angles, total_samples):
-    return angle_statistics(angles, total_samples)['quality_ok']
+    return angle_statistics(angles, total_samples, min_valid_fraction=MARKER_MIN_VALID_FRACTION)['quality_ok']
 
 
 def capture_stable_angles(camera, observe, title, duration=5.0):
@@ -144,11 +148,18 @@ def capture_template(camera, profiles, role, roi, refs):
         except ValueError:
             return None
 
-    samples = capture_stable_angles(camera, observe, f'Hold {role} marker fully visible | q cancels')
+    samples = capture_stable_angles(
+        camera, observe, f'Hold {role} marker fully visible for {MARKER_CAPTURE_SECONDS:g} s | q cancels',
+        duration=MARKER_CAPTURE_SECONDS,
+    )
     valid = [sample for sample in samples if sample is not None]
     angles = [angle for angle, _ in valid]
     if not validate_template_stability(angles, len(samples)):
-        raise ValueError(f'{role} template needs 30 valid frames, 90% visibility and a steady angle over five seconds.')
+        raise ValueError(
+            f'{role} template needs a steady angle and at least 30 valid frames '
+            f'({MARKER_MIN_VALID_FRACTION:.0%} of the sample or more) over {MARKER_CAPTURE_SECONDS:g} seconds. '
+            f'Found a complete marker in {len(valid)}/{len(samples)} frames.'
+        )
     # A representative observed rectangle preserves the rigid template geometry.
     median = float(np.median([item['area_ratio'] for _, item in valid]))
     return min(valid, key=lambda sample: abs(sample[1]['area_ratio'] - median))[1]
@@ -237,13 +248,12 @@ def capture_reference_alignment(camera, profiles, frame_size):
         except ValueError:
             return None
 
-    duration = 2.0
     samples = capture_stable_angles(
-        camera, observe, f'Keep both fixed markers visible for {duration:g} s | q cancels',
-        duration=duration,
+        camera, observe, f'Keep both fixed markers visible for {MARKER_CAPTURE_SECONDS:g} s | q cancels',
+        duration=MARKER_CAPTURE_SECONDS,
     )
     valid = [sample for sample in samples if sample is not None]
-    error = (f'Need a stable, unambiguous orange pivot and red reference for {duration:g} seconds. '
+    error = (f'Need a stable, unambiguous orange pivot and red reference for {MARKER_CAPTURE_SECONDS:g} seconds. '
              f'Found both markers in {len(valid)}/{len(samples)} frames before stability checks.')
     if not valid:
         raise ValueError(error)
@@ -258,7 +268,7 @@ def capture_reference_alignment(camera, profiles, frame_size):
         if all(math.dist(found[role], refs[role]) <= tolerance
                and .75 <= area[role] / ratios[role] <= 1.25 for role in roles)
     ]
-    stats = angle_statistics(angles, len(samples), min_valid_fraction=0.75)
+    stats = angle_statistics(angles, len(samples), min_valid_fraction=MARKER_MIN_VALID_FRACTION)
     if span < 50 or not stats['quality_ok']:
         raise ValueError(error)
     return refs, ratios

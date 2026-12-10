@@ -144,7 +144,7 @@ class ReferenceSetupTests(unittest.TestCase):
         shifted_down = np.roll(frame, 2, axis=0)
         refs, _ = _fixed_centres(frame, MarkerProfiles(), (0, 0, 260, 220))
 
-        def batch(camera, observe, title):
+        def batch(camera, observe, title, duration=5.0):
             return [observe(item) for item in [shifted_up, shifted_down]*18]
         with patch('sensor_setup.capture_stable_angles', side_effect=batch):
             template = capture_template(None, MarkerProfiles(), 'green', (0, 0, 260, 220), refs)
@@ -158,11 +158,33 @@ class ReferenceSetupTests(unittest.TestCase):
         profiles.green = replace(profiles.green, close_gap=2)
         roi = (0, 0, 260, 220)
         refs, _ = _fixed_centres(frame, profiles, roi)
-        def batch(camera, observe, title):
+        def batch(camera, observe, title, duration=5.0):
             return [observe(frame) for _ in range(30)]
         with patch('sensor_setup.capture_stable_angles', side_effect=batch):
             template = capture_template(None, profiles, 'green', roi, refs)
         self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
+
+    def test_green_and_blue_templates_use_the_short_alignment_threshold(self):
+        profiles = MarkerProfiles()
+        roi = (0, 0, 260, 220)
+        missing = self.scene()
+        refs, _ = _fixed_centres(missing, profiles, roi)
+        for role, bgr in [('green', (0, 255, 0)), ('blue', (255, 0, 0))]:
+            frame = missing.copy()
+            frame[50:71, 135:176] = bgr
+            for good, missed, should_pass in [(30, 10, True), (30, 11, False), (29, 0, False)]:
+                with self.subTest(role=role, good=good, missed=missed):
+                    def batch(camera, observe, title, duration=5.0):
+                        self.assertEqual(duration, 2.0)
+                        return [observe(frame)] * good + [observe(missing)] * missed
+
+                    with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+                        if should_pass:
+                            template = capture_template(None, profiles, role, roi, refs)
+                            self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
+                        else:
+                            with self.assertRaisesRegex(ValueError, '75%'):
+                                capture_template(None, profiles, role, roi, refs)
 
     def test_setup_reuses_camera_controls_saved_by_four_role_tuning(self):
         class Camera:

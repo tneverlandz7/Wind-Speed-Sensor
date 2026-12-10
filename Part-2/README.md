@@ -162,8 +162,9 @@ Setup requires a stable, locked camera image. It then:
    both plate markers, with margin. Cropping only limits where pixels are
    processed; it does not move to follow the plate or reconstruct a marker
    cut off by the crop.
-3. Asks you to hold each enabled marker fully visible for five seconds so it
-   can learn the rectangle's apparent shape. The 10 × 5 mm marker
+3. Asks you to hold each enabled marker fully visible for two seconds so it
+   can learn the rectangle's apparent shape. Each capture requires at least
+   30 stable frames and a 75% pass rate. The 10 × 5 mm marker
    dimensions in the setup are placeholders; image geometry is learned from
    these full views.
 4. Asks you to confirm that both hinges overlap at the same projected pivot
