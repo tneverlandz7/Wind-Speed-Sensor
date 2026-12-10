@@ -271,11 +271,14 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
             return None
         contour = contours[0]
         rect = cv2.minAreaRect(contour)
-        observed_sizes = sorted(rect[1])
-        if observed_sizes[0] < 3 or any(
-            not expected - 2 <= observed <= expected + 4
-            for observed, expected in zip(observed_sizes, expected_sizes)
-        ):
+        observed_width, observed_length = sorted(rect[1])
+        expected_width, expected_length = expected_sizes
+        min_width = max(3, expected_width - max(2, .35 * expected_width))
+        max_width = expected_width + max(4, .75 * expected_width)
+        max_length = expected_length + max(4, .25 * expected_length)
+        # Allow a much wider silhouette, but a shortened strip may have a
+        # hidden end and an incorrect box centre.
+        if not min_width <= observed_width <= max_width or not expected_length - 2 <= observed_length <= max_length:
             return None
 
         # Use the same bounding box as the colour preview. The rotated box

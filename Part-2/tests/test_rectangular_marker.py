@@ -27,6 +27,33 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_box_accepts_larger_size_variations_on_a_complete_diagonal_strip(self):
+        api = self.api()
+        pivot, reference = (145, 175), (145, 40)
+        roi = (0, 0, 410, 390)
+
+        def marker(width, length, rotation):
+            corners = np.array([[-width / 2, -length / 2], [width / 2, -length / 2],
+                                [width / 2, length / 2], [-width / 2, length / 2]])
+            transform = cv2.getRotationMatrix2D(pivot, rotation, 1)
+            corners = cv2.transform((corners + (260, 175))[None], transform)[0]
+            frame = np.zeros((390, 410), np.uint8)
+            cv2.fillConvexPoly(frame, np.rint(corners).astype(np.int32), 255)
+            return frame
+
+        template = api.learn_marker_template(marker(16, 70, 0), pivot, reference)
+        for width, length in ((24, 84), (12, 70)):
+            with self.subTest(width=width, length=length):
+                frame = marker(width, length, 35)
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+                self.assertTrue(fit.valid, fit.status)
+                self.assertEqual(fit.source, 'box')
+                self.assertAlmostEqual(fit.angle_deg, -55, delta=1)
+
+        cropped = marker(24, 58, 35)
+        fit = api.fit_rectangular_marker(cropped, cropped, pivot, reference, template, roi)
+        self.assertNotEqual(fit.source, 'box')
+
     def test_diagonal_strip_uses_the_colour_candidate_box(self):
         api = self.api()
         pivot, reference = (145, 175), (145, 40)

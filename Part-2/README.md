@@ -172,10 +172,13 @@ For a tapered strip, setup can also store the outline of the fully visible
 marker. Live tracking labels a successful match to that learned shape
 `outline`. This fit checks that the observed pixels still support the whole
 outline before reporting an angle.
-If one compact marker fills a rotated rectangle and its size and distance to
-the pivot match the learned geometry within a few pixels, tracking can use
-the centre of the same bounding box shown in colour tuning. Its screen width
-and height change as the strip rotates. The preview labels this fit `box`.
+If one compact marker fills a rotated rectangle and stays near the learned
+pivot distance, tracking can use the centre of the bounding box shown in
+colour tuning. Its screen width and height change as the strip rotates.
+The fit allows the observed strip to be up to 35% narrower, 75% wider or
+25% longer than learned, with small pixel allowances for narrow tape. It
+allows only two pixels of shortening to guard against a hidden end. The
+preview labels this fit `box`.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.
