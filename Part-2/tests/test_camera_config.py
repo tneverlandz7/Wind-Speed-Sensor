@@ -2,6 +2,8 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from camera_config import configure_camera, capture_frame, camera_controls_from_metadata, lock_current_controls
@@ -21,6 +23,32 @@ class Camera:
 
 
 class CameraTests(unittest.TestCase):
+    def test_exposure_validation_uses_trial_frame_time(self):
+        metadata = {'ExposureTime': 10000, 'AnalogueGain': 1, 'ColourGains': (1, 1)}
+        with self.assertRaises(ValueError):
+            camera_controls_from_metadata(metadata)
+        with patch('camera_config.FLICKER_50HZ', True):
+            self.assertEqual(camera_controls_from_metadata(metadata)['ExposureTime'], 10000)
+
+    def test_50hz_trial_leaves_room_for_a_full_lighting_cycle(self):
+        camera = Camera()
+        camera.camera_controls = {'AeFlickerMode': (0, 1, 0), 'AeFlickerPeriod': (0, 10000, 0)}
+        camera.set_controls = lambda controls: setattr(camera, 'applied', controls)
+        libcamera = SimpleNamespace(controls=SimpleNamespace(
+            AeFlickerModeEnum=SimpleNamespace(FlickerManual=1)))
+        with patch.dict(sys.modules, {'libcamera': libcamera}), patch('camera_config.FLICKER_50HZ', True):
+            configure_camera(camera)
+        low, high = camera.config['controls']['FrameDurationLimits']
+        self.assertEqual((low, high), (12500, 12500))
+        self.assertEqual(camera.applied, {'AeFlickerMode': 1, 'AeFlickerPeriod': 10000})
+
+    def test_50hz_trial_can_run_on_a_camera_without_flicker_controls(self):
+        camera = Camera()
+        camera.camera_controls = {}
+        with patch('camera_config.FLICKER_50HZ', True):
+            configure_camera(camera)
+        self.assertEqual(camera.config['controls']['FrameDurationLimits'], (12500, 12500))
+
     def test_requests_matching_sensor_colour_size_and_frame_period(self):
         camera = Camera()
         configure_camera(camera)

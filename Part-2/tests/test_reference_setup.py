@@ -19,6 +19,15 @@ from test_reference_config import profile_fixture
 
 
 class ReferenceSetupTests(unittest.TestCase):
+    def test_setup_refuses_tuning_saved_at_a_different_frame_period(self):
+        from sensor_io import write_json
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'colour_settings.json'
+            write_json(path, dict(version=2, roles=MarkerProfiles().payload(), frame_duration_us=12500,
+                                 controls={'ExposureTime': 10000, 'AnalogueGain': 1, 'ColourGains': (1, 1)}))
+            with self.assertRaisesRegex(ValueError, 'frame period'):
+                begin_setup_preview(None, path)
+
     def test_thin_only_setup_entry_point_saves_verified_geometry(self):
         from sensor_config import load_setup
         from sensor_setup import main

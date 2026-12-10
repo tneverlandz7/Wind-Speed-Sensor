@@ -6,7 +6,7 @@ import time
 import cv2
 import numpy as np
 
-from camera_config import capture_frame, configure_camera, lock_current_controls
+from camera_config import capture_frame, configure_camera, frame_duration_us, lock_current_controls, require_frame_period
 from colour_processing import colour_masks
 from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, tracking_config
 from marker_profiles import PLATE_ROLES, load_marker_profiles
@@ -24,6 +24,8 @@ def reusable_profile(previous_setup, profiles):
     if previous_setup is None:
         return None
     profile=previous_setup['profile']
+    if profile['shared']['camera']['frame_duration_us'] != frame_duration_us():
+        return None
     saved_controls=profile['shared']['camera'].get('controls')
     fixed = {role: profiles.payload()[role] for role in ('yellow', 'red')}
     if fingerprint(profile['shared']['fixed_roles']) != fingerprint(fixed):
@@ -81,7 +83,9 @@ def prompt_range_policy(previous=None):
 
 def begin_setup_preview(camera, tuning_path):
     """Start with actual saved-frame controls, or automatic controls pending l."""
-    saved = load_marker_profiles(tuning_path).controls
+    profiles = load_marker_profiles(tuning_path)
+    require_frame_period(profiles.frame_duration_us)
+    saved = profiles.controls
     configure_camera(camera)
     if saved is not None:
         camera.set_controls(dict(saved, AeEnable=False, AwbEnable=False))

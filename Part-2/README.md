@@ -62,6 +62,29 @@ The camera configuration requests the HQ camera’s 1332 × 990, 10-bit mode at
 be processed or displayed. `camera_test.py` reports the camera modes and shows
 a live preview; click the preview and press **q** to quit.
 
+### Try reducing light flicker
+
+For a first comparison, run the tuner without saving. Hold the plate still
+under the same lamp and start the trial from the Pi terminal:
+
+```bash
+export WIND_SENSOR_FLICKER_50HZ=1
+python colour_test.py
+```
+
+This lowers the camera target to **80 fps** to leave room for a **10,000 µs**
+exposure. With a supported camera driver, auto exposure also requests flicker
+avoidance for that 10 ms lighting cycle. If the image still pulses, press
+**l** and set **Exposure us** to **10000**. Check the actual exposure printed
+in the preview, whether the colour mask stays steady, and whether the tape
+blurs when the plate moves.
+
+If this helps and you want to use it, save tuning with **s**, then run setup
+and calibration with the same environment variable set. The saved setup
+checks the frame period before recording or measuring. Use
+`unset WIND_SENSOR_FLICKER_50HZ` to return to the 120 fps mode. If you switch
+modes after saving tuning, save tuning again in the selected mode before setup.
+
 ## 1. Tune all four colours
 
 With the intended lighting and camera position, run:

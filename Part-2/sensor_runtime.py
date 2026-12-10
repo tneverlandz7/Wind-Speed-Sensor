@@ -10,7 +10,7 @@ import time
 import cv2
 import numpy as np
 
-from camera_config import capture_frame, configure_camera
+from camera_config import capture_frame, configure_camera, require_frame_period
 from calibration_timing import finite_number
 from colour_test import FrameStats
 from reference_tracking import detect_reference_markers
@@ -102,6 +102,7 @@ def apply_plate_models(row, curves, enabled, zero_ready=None):
 
 
 def start_camera(camera, setup):
+    require_frame_period(setup['profile']['shared']['camera']['frame_duration_us'])
     configure_camera(camera)
     camera.set_controls(dict(setup['controls'], AeEnable=False, AwbEnable=False))
     camera.start()

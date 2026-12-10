@@ -2,7 +2,7 @@
 from copy import deepcopy
 import math
 
-from camera_config import FRAME_DURATION_US, FRAME_SIZE, SENSOR_MODE
+from camera_config import FRAME_SIZE, SENSOR_MODE, frame_duration_us
 from marker_profiles import PLATE_ROLES
 from sensor_io import finite, fingerprint
 
@@ -36,7 +36,7 @@ def build_assembly_profile(profiles, templates, fixed_area_ratios, frame_size=FR
     if any(value <= 0 for value in fixed.values()):
         raise ValueError('Fixed marker area ratios must be positive.')
     camera = camera or dict(frame_size=list(frame_size), sensor=SENSOR_MODE,
-                            frame_duration_us=FRAME_DURATION_US,
+                            frame_duration_us=frame_duration_us(),
                             controls=profiles.controls)
     physical = (dict(thin_plate_mm=[70, 60, 1.5], thick_plate_mm=[70, 60, 3])
                 if physical_assembly is None else physical_assembly)

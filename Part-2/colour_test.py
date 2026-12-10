@@ -11,7 +11,7 @@ import time
 import cv2
 import numpy as np
 
-from camera_config import FRAME_DURATION_US, capture_frame, configure_camera, lock_current_controls
+from camera_config import frame_duration_us, capture_frame, configure_camera, lock_current_controls
 from colour_processing import ColourSettings, analyse_colour, overlay_candidates
 from marker_profiles import MarkerProfiles, ROLES, load_marker_profiles, save_marker_profiles, save_diagnostics
 
@@ -22,7 +22,7 @@ PREVIEW_FPS = 30
 SLIDERS = [('H low', 179), ('S low', 255), ('V low', 255),
            ('H high', 179), ('S high', 255), ('V high', 255),
            ('Min area', 100000), ('Cleanup', 1), ('Gap close', 5),
-           ('Exposure us', FRAME_DURATION_US), ('Gain x10', 160)]
+           ('Exposure us', frame_duration_us()), ('Gain x10', 160)]
 
 
 @dataclass

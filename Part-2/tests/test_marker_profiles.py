@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -12,6 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 class MarkerProfileTests(unittest.TestCase):
+    def test_trial_tuning_records_period_and_can_be_opened_for_retuning_at_120fps(self):
+        api = self.api()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.json'
+            metadata = dict(ExposureTime=10000, AnalogueGain=1, ColourGains=(1, 1))
+            with patch('camera_config.FLICKER_50HZ', True):
+                api.save_marker_profiles(path, api.MarkerProfiles(), metadata, True)
+            self.assertEqual(json.loads(path.read_text())['frame_duration_us'], 12500)
+            profiles = api.load_marker_profiles(path)
+            self.assertEqual(profiles.frame_duration_us, 12500)
+            self.assertEqual(profiles.controls['ExposureTime'], 10000)
+
     def test_pretemplate_diagnostics_show_small_raw_fragments_and_tentative_group(self):
         from colour_processing import ColourSettings, analyse_colour
         frame = np.zeros((80, 120, 3), np.uint8)
