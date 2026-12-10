@@ -13,6 +13,7 @@ import numpy as np
 
 TEMPLATE_MIN_RECTANGLE_FILL = .80
 VISIBLE_BOX_MIN_FILL = .80
+VISIBLE_BOX_RADIUS_TOLERANCE_PX = 6
 
 
 @dataclass
@@ -296,9 +297,18 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
             return None, 'The green pixels are uneven around the box centre.'
         centre = local_centre + origin
         observed_radius = np.linalg.norm(centre - y)
-        if abs(observed_radius - radius) > 2:
+        radius_error = abs(observed_radius - radius)
+        radius_limit = VISIBLE_BOX_RADIUS_TOLERANCE_PX
+        if radius_error > 4:
+            outline = _four_corner_outline(contour)
+            if outline is not None:
+                diagonal_offset = np.linalg.norm((outline[0] + outline[2] - outline[1] - outline[3]) / 2)
+                if diagonal_offset > 2:
+                    # Let the four-corner fit locate the centre of a skewed outline.
+                    radius_limit = 4
+        if radius_error > radius_limit:
             return None, (f'Pivot distance {observed_radius:.1f} px. '
-                          f'Expected {radius:.1f} px within 2 px.')
+                          f'Expected {radius:.1f} px within {radius_limit} px.')
         angle = sweep_centre + wrap(reference_angle(y, r, centre) - sweep_centre)
         if not low <= angle <= high:
             return None, f'Angle {wrap(angle):.1f} deg is outside the saved sweep.'

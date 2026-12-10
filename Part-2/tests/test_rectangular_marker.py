@@ -27,6 +27,22 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_box_accepts_a_small_change_in_pivot_distance(self):
+        api = self.api()
+        pivot, reference = (100, 160), (100, 40)
+        template_mask = np.zeros((320, 360), np.uint8)
+        template_mask[120:201, 210:228] = 255
+        template = api.learn_marker_template(template_mask, pivot, reference)
+        live_mask = np.zeros_like(template_mask)
+        live_mask[120:201, 215:234] = 255  # Centre is 5.5 pixels farther out.
+
+        fit = api.fit_rectangular_marker(live_mask, live_mask, pivot, reference, template, (0, 0, 360, 320))
+
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(fit.source, 'box')
+        np.testing.assert_allclose(fit.centre, (224., 160.))
+        self.assertAlmostEqual(fit.angle_deg, -90.)
+
     def test_rejected_box_reports_size_or_pivot_distance(self):
         api = self.api()
         mask, pivot, reference = scene()

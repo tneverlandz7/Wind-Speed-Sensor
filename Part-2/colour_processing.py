@@ -8,7 +8,7 @@ import numpy as np
 
 DEFAULT_LOWER_HSV = (35, 100, 100)
 DEFAULT_UPPER_HSV = (85, 255, 255)
-MAX_CLOSE_GAP = 12
+MAX_CLOSE_GAP = 20
 
 
 @dataclass(frozen=True)

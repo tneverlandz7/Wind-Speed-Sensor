@@ -114,7 +114,7 @@ current automatic camera settings in `colour_test.py`, press **l** in the video
 window. **a** restores automatic exposure and white balance. HSV edits apply
 immediately; saving persists them for the next program run.
 
-**Gap close** has a range of **0–12** and is saved per colour. Increase it
+**Gap close** has a range of **0–20** and is saved per colour. Increase it
 while the marker is at the clear support edge until nearby fragments form one
 green candidate box that follows the marker. Use the lowest setting that
 closes the seam without including other objects. The raw colour mask is kept
@@ -172,9 +172,10 @@ For a tapered strip, setup can also store the outline of the fully visible
 marker. Live tracking labels a successful match to that learned shape
 `outline`. This fit checks that the observed pixels still support the whole
 outline before reporting an angle.
-If one compact marker fills a rotated rectangle and stays near the learned
-pivot distance, tracking can use the centre of the bounding box shown in
-colour tuning. Its screen width and height change as the strip rotates.
+If one compact marker fills a rotated rectangle and stays within six
+camera pixels of the learned pivot distance, tracking can use the centre
+of the bounding box shown in colour tuning. Its screen width and height
+change as the strip rotates.
 The fit allows the observed strip to be up to 40% narrower, 80% wider or
 30% longer than learned, with small pixel allowances for narrow tape. It
 allows only two pixels of shortening to guard against a hidden end. The
