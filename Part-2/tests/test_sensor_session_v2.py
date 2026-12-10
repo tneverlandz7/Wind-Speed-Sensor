@@ -146,9 +146,26 @@ class SensorSessionV2Tests(unittest.TestCase):
         view = render_observation(frame, result, setup, row)
         self.assertFalse(result.plates['thick'].valid)
         np.testing.assert_array_equal(frame, original)
-        blue, _, red = view[-800:][400, 550]
+        blue, _, red = view[-800:][410, 550]
         self.assertGreater(blue, 0)
         self.assertGreater(red, 0)
+
+    def test_preview_draws_provisional_box_and_line_for_a_rejected_size(self):
+        camera = Camera()
+        camera.frame[140:181, 200:241] = (0, 255, 0)
+        camera.frame[22:48, 240:318] = (0, 255, 0)  # Larger green patch away from the plate's path.
+        setup = profile_fixture()
+        row, frame, result = SensorSession(camera, setup).read()
+        view = render_observation(frame, result, setup, row)
+
+        self.assertFalse(result.plates['thick'].valid)
+        self.assertIsNone(row['thick_reference_angle_deg'])
+        self.assertIsNone(row['thick_centre_x'])
+        # The rejected box is drawn around the green pixels and a dashed
+        # line connects its visible centre to orange.
+        np.testing.assert_array_equal(view[-800:][400, 500], (0, 165, 255))
+        np.testing.assert_array_equal(view[-800:][400, 550], (0, 165, 255))
+        self.assertGreater(np.count_nonzero(np.all(view[-800:][400, 265:480] == (0, 165, 255), axis=1)), 10)
 
     def test_one_live_session_emits_thick_plate_angle_and_exposure_time(self):
         camera=Camera()

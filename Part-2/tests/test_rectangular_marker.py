@@ -27,6 +27,22 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_box_accepts_minor_shortening_when_the_pivot_is_far_enough(self):
+        api = self.api()
+        pivot, reference = (100, 160), (100, 40)
+        roi = (0, 0, 640, 320)
+        initial = np.zeros((320, 640), np.uint8)
+        initial[120:201, 430:447] = 255
+        template = api.learn_marker_template(initial, pivot, reference)
+        live = np.zeros_like(initial)
+        live[124:197, 430:447] = 255
+
+        fit = api.fit_rectangular_marker(live, live, pivot, reference, template, roi)
+
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(fit.source, 'box')
+        self.assertAlmostEqual(fit.angle_deg, -90.)
+
     def test_box_accepts_a_small_change_in_pivot_distance(self):
         api = self.api()
         pivot, reference = (100, 160), (100, 40)

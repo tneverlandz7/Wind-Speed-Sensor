@@ -279,12 +279,14 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         min_width = max(3, expected_width - max(2, .40 * expected_width))
         max_width = expected_width + max(4, .80 * expected_width)
         max_length = expected_length + max(4, .30 * expected_length)
-        # Allow a much wider silhouette, but a shortened strip may have a
-        # hidden end and an incorrect box centre.
-        if not min_width <= observed_width <= max_width or not expected_length - 2 <= observed_length <= max_length:
+        # Losing an end shifts a box midpoint by half the missing length.
+        # Allow up to 10% shortening when that shift is small at this radius.
+        shortening = max(2, min(.10 * expected_length, 2 * radius * math.sin(math.radians(1))))
+        min_length = expected_length - shortening
+        if not min_width <= observed_width <= max_width or not min_length - 1e-6 <= observed_length <= max_length:
             return None, (f'Box size {observed_width:.1f} x {observed_length:.1f} px. '
                           f'Allowed width {min_width:.1f}-{max_width:.1f}, '
-                          f'length {expected_length - 2:.1f}-{max_length:.1f} px.')
+                          f'length {min_length:.1f}-{max_length:.1f} px.')
 
         # Use the same bounding box as the colour preview. The rotated box
         # checks the silhouette without requiring four exact raster corners.

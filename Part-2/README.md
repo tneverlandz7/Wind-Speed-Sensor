@@ -177,11 +177,16 @@ camera pixels of the learned pivot distance, tracking can use the centre
 of the bounding box shown in colour tuning. Its screen width and height
 change as the strip rotates.
 The fit allows the observed strip to be up to 40% narrower, 80% wider or
-30% longer than learned, with small pixel allowances for narrow tape. It
-allows only two pixels of shortening to guard against a hidden end. The
-preview labels this fit `box`.
+30% longer than learned, with small pixel allowances for narrow tape.
+It allows two pixels of shortening, or up to 10% for a strip far enough from
+the pivot that the possible midpoint error stays within roughly one degree.
+The preview labels this fit `box`.
 When no fit is accepted, the preview can show why the direct box was rejected,
 including its measured dimensions or distance from the pivot.
+An amber box, dot and dashed line marked `candidate only` show the best
+visible colour match on rejected frames. Candidate ranking favours the
+learned size and distance from the pivot. The stored angle and speed remain
+blank until the tracker accepts a fit.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.

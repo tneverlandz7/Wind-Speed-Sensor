@@ -183,6 +183,44 @@ def highlight_colour_matches(view, raw_masks):
     view[matches] = view[matches] // 2 + np.array((127, 0, 127), dtype=np.uint8)
 
 
+def _preview_candidate_box(mask, pivot, span, template):
+    """Rank visible candidates for display only, using soft geometry preferences."""
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    if pivot is None or span is None or template is None:
+        return cv2.boundingRect(max(contours, key=cv2.contourArea))
+    expected_area = template['area_ratio'] * span ** 2
+    expected_radius = template['radius_ratio'] * span
+
+    def priority(contour):
+        x, y, w, h = cv2.boundingRect(contour)
+        centre = (x + (w - 1) / 2, y + (h - 1) / 2)
+        area_error = abs(math.log((cv2.contourArea(contour) + 1) / (expected_area + 1)))
+        radius_error = abs(math.dist(centre, pivot) - expected_radius) / max(1, .1 * expected_radius)
+        return area_error + radius_error
+
+    return cv2.boundingRect(min(contours, key=priority))
+
+
+def _draw_candidate(view, box, pivot, scale):
+    colour = (0, 165, 255)
+    x, y, w, h = box
+    left = (round(x * scale), round(y * scale))
+    right = (round((x + w - 1) * scale), round((y + h - 1) * scale))
+    centre = (round((x + (w - 1) / 2) * scale), round((y + (h - 1) / 2) * scale))
+    cv2.rectangle(view, left, right, colour, 1)
+    if pivot is not None:
+        start = np.asarray(pivot) * scale
+        delta = np.asarray(centre) - start
+        length = np.linalg.norm(delta)
+        for distance in range(0, int(length), 12):
+            begin = start + delta * (distance / length)
+            end = start + delta * (min(length, distance + 7) / length)
+            cv2.line(view, tuple(np.rint(begin).astype(int)), tuple(np.rint(end).astype(int)), colour, 2)
+    cv2.circle(view, centre, 4, colour, -1)
+
+
 def render_observation(frame, result, setup, row, message=''):
     width=900; scale=width/frame.shape[1]
     view=cv2.resize(frame,(width,round(frame.shape[0]*scale)),interpolation=cv2.INTER_AREA)
@@ -200,18 +238,28 @@ def render_observation(frame, result, setup, row, message=''):
         point=result.references.get(role,{}).get('centre')
         if point:
             cv2.circle(view,tuple(round(v*scale) for v in point),4,MARKER_COLOURS_BGR[role],-1)
+    provisional = set()
     for plate, role in PLATE_ROLES.items():
         color = MARKER_COLOURS_BGR[role]
         obs=result.plates.get(plate)
         if obs is None: continue
+        pivot = result.references.get('yellow', {}).get('centre')
         if obs.centre:
             p=tuple(round(v*scale) for v in obs.centre)
             cv2.circle(view,p,5,color,-1)
-            pivot=result.references.get('yellow',{}).get('centre')
             if pivot: cv2.line(view,tuple(round(v*scale) for v in pivot),p,color,2)
             if obs.fit and obs.fit.corners:
                 box_colour = (0, 200, 255) if obs.fit.source == 'partial' else color
                 cv2.polylines(view,[np.round(np.array(obs.fit.corners)*scale).astype(np.int32)],True,box_colour,1)
+        elif role in result.masks:
+            mask = result.masks[role]
+            if not cv2.countNonZero(mask):
+                mask = result.raw_masks[role]
+            template = setup.get('profile', {}).get('plates', {}).get(plate, {}).get('template')
+            box = _preview_candidate_box(mask, pivot, result.reference_span, template)
+            if box is not None:
+                _draw_candidate(view, box, pivot, scale)
+                provisional.add(plate)
     heading=np.zeros((130,width,3),np.uint8)
     lines=[f"CROPPING {'ON' if setup.get('crop_enabled') else 'OFF'} | ROI x={x} y={y} w={w} h={h}",
            'ORANGE PIVOT '+result.references.get('yellow',{}).get('status','--')+' | RED '+result.references.get('red',{}).get('status','--')]
@@ -225,6 +273,8 @@ def render_observation(frame, result, setup, row, message=''):
         status = row.get(plate + '_model_status', row.get(plate + '_status', ''))
         source = row.get(plate + '_source')
         fit_label = ' | reconstructed' if source == 'partial' else f' | {source}' if source else ''
+        if plate in provisional:
+            fit_label = ' | candidate only'
         lines.append(f'{plate.upper()} | {status}{fit_label} | ref {angle_text}{deflection_text} | speed {speed_text}')
     lines.append(message)
     for obs in result.plates.values():
