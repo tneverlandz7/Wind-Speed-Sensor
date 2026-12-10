@@ -27,6 +27,39 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_template_accepts_visible_strip_at_eighty_percent_fill(self):
+        mask = np.zeros((320, 360), np.uint8)
+        cv2.fillConvexPoly(mask, np.array([[213, 120], [225, 120], [228, 200], [209, 200]]), 255)
+        api = self.api()
+        pivot, reference = (100, 160), (100, 40)
+        template = api.learn_marker_template(mask, pivot, reference)
+        self.assertAlmostEqual(template['radius_ratio'], 118.5 / 120, delta=.01)
+        fit = api.fit_rectangular_marker(mask, mask, pivot, reference, template, (0, 0, 360, 320))
+        self.assertTrue(fit.valid, fit.status)
+
+    def test_visible_box_uses_observed_centre_without_requiring_a_new_outline(self):
+        api = self.api()
+        pivot, reference = (100, 160), (100, 40)
+        roi = (0, 0, 360, 320)
+        full = np.zeros((320, 360), np.uint8)
+        full[120:201, 210:228] = 255
+        template = api.learn_marker_template(full, pivot, reference)
+        visible = np.zeros_like(full)
+        visible[120:201, 210:230] = 255
+
+        fit = api.fit_rectangular_marker(visible, visible, pivot, reference, template, roi)
+
+        self.assertTrue(fit.valid, fit.status)
+        self.assertEqual(fit.source, 'box')
+        np.testing.assert_allclose(fit.centre, (219.5, 160), atol=.25)
+        self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+
+        cropped = visible.copy()
+        cropped[120:135] = 0
+        for frame, bounds in ((cropped, roi), (cropped, (0, 135, 360, 185))):
+            fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, bounds)
+            self.assertNotEqual(fit.source, 'box')
+
     def test_learned_outline_resolves_tapered_strip_without_accepting_its_cut_end(self):
         api = self.api()
         mask = np.zeros((320, 360), np.uint8)

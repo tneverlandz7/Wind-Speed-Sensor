@@ -141,8 +141,8 @@ marker colour. Setup then:
    cut off by the crop.
 3. Captures the fully visible green rectangle for two seconds to learn its
    shape. Keep it steady until the capture ends. It requires at least 30 stable
-   frames and a 75% pass rate. The outline must fill at least 85% of its
-   fitted rectangle. The green box shows a colour candidate. The
+   frames and a 75% pass rate. A clear four-corner outline can fill as little
+   as 80% of its fitted rectangle. The green box shows a colour candidate. The
    message below the image reports whether the frame passes the template
    checks. If the batch fails, read the reason in the terminal and press
    **Enter** to retry the capture or type **q** to cancel.
@@ -172,6 +172,9 @@ For a tapered strip, setup can also store the outline of the fully visible
 marker. Live tracking labels a successful match to that learned shape
 `outline`. This fit checks that the observed pixels still support the whole
 outline before reporting an angle.
+If one compact marker shows all four sides and its size and distance to
+the pivot match the learned geometry, tracking can use the centre of the
+box fitted directly to the green pixels. The preview labels this fit `box`.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.

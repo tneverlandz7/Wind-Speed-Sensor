@@ -11,7 +11,8 @@ import cv2
 import numpy as np
 
 
-TEMPLATE_MIN_RECTANGLE_FILL = .85
+TEMPLATE_MIN_RECTANGLE_FILL = .80
+VISIBLE_BOX_MIN_FILL = .80
 
 
 @dataclass
@@ -42,9 +43,13 @@ def reference_angle(yellow, red, centre):
 
 def _template_rectangle(contour, *, min_fill=.9):
     rect = cv2.minAreaRect(contour)
-    if min(rect[1]) >= 3 and cv2.contourArea(contour) >= min_fill * np.prod(rect[1]):
-        return rect
-    return None
+    box_area = np.prod(rect[1])
+    area = cv2.contourArea(contour)
+    if min(rect[1]) < 3 or area < min_fill * box_area:
+        return None
+    if area < .85 * box_area and _four_corner_outline(contour) is None:
+        return None
+    return rect
 
 
 def _rectangle_after_edge_cleanup(mask, *, min_fill=.9):
@@ -177,6 +182,10 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
     groups = _groups(processed_mask, group_gap, float(max(lengths))*1.3)
     if groups is None:
         return MarkerFit(status='ambiguous partial/group')
+    single_visible_marker = sum(
+        len(group) == 1 and cv2.contourArea(group[0]) >= min_support * expected_area
+        for group in groups
+    ) == 1
     # This mask is a grouping selector, not extra closing; raw evidence is intact.
     candidates = []
     clipped = False
@@ -193,8 +202,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         return np.mean((pa >= -tolerance)&(pa <= np.linalg.norm(a)+tolerance)&
                        (pb >= -tolerance)&(pb <= np.linalg.norm(b)+tolerance))
 
-    def score(angle, pixels):
-        corners = project(angle)
+    def score(angle, pixels, corners=None):
+        if corners is None:
+            corners = project(angle)
         if (corners[:,0].min() <= x or corners[:,1].min() <= top or
             corners[:,0].max() >= x+w-1 or corners[:,1].max() >= top+h-1): return None
         contained = containment(corners, pixels, 2)
@@ -244,6 +254,34 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         angle = sweep_centre + wrap(reference_angle(y, r, centre) - sweep_centre)
         full = score(angle, pixels) if low <= angle <= high else None
         return full if full is not None and full[3] >= .9 else None
+
+    def score_visible_box(raw_group, pixels, origin):
+        contours, _ = cv2.findContours(raw_group, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if len(contours) != 1:
+            return None
+        contour = contours[0]
+        outline = _four_corner_outline(contour)
+        if outline is None:
+            return None
+        # If opposite corners disagree on the centre, use the skewed-outline
+        # paths. Averaging the box edges could shift the reported angle.
+        if np.linalg.norm((outline[0] + outline[2] - outline[1] - outline[3]) / 2) > 2:
+            return None
+        rect = _template_rectangle(contour, min_fill=VISIBLE_BOX_MIN_FILL)
+        if rect is None or any(abs(actual - expected) > 2 + 1e-6
+                              for actual, expected in zip(sorted(rect[1]), expected_sizes)):
+            return None
+        centre = np.asarray(rect[0]) + origin
+        if abs(np.linalg.norm(centre - y) - radius) > 2:
+            return None
+        angle = sweep_centre + wrap(reference_angle(y, r, centre) - sweep_centre)
+        if not low <= angle <= high:
+            return None
+        corners = cv2.boxPoints(rect).astype(float) + origin
+        match = score(angle, pixels, corners)
+        if match is not None and match[3] >= VISIBLE_BOX_MIN_FILL and all(match[7]):
+            return match
+        return None
 
     def score_learned_outline(raw_group, origin):
         contours, _ = cv2.findContours(raw_group, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -368,12 +406,19 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         if full is not None:
             candidates.append((full,fragments,len(pixels),'full' if len(fragments)==1 else 'split'))
             continue
-        if template.get('visible_outline') and len(fragments) == 1:
+        if len(fragments) == 1:
             box = np.s_[gy:gy+gh, gx:gx+gw]
-            outline = score_learned_outline(group_mask[box] & raw_mask[box], (gx, gy))
-            if outline is not None:
-                candidates.append((outline, fragments, len(pixels), 'outline'))
-                continue
+            raw_group = group_mask[box] & raw_mask[box]
+            if template.get('visible_outline'):
+                outline = score_learned_outline(raw_group, (gx, gy))
+                if outline is not None:
+                    candidates.append((outline, fragments, len(pixels), 'outline'))
+                    continue
+            if single_visible_marker:
+                visible_box = score_visible_box(raw_group, pixels, (gx, gy))
+                if visible_box is not None:
+                    candidates.append((visible_box, fragments, len(pixels), 'box'))
+                    continue
         # At coarse angles only test expanded containment. Area, crop, and
         # boundary gates are applied at the refined angle where they are valid.
         extra=2*max(np.linalg.norm(base-y,axis=1))*math.sin(math.radians(.125))
