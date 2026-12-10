@@ -11,6 +11,9 @@ import cv2
 import numpy as np
 
 
+TEMPLATE_MIN_RECTANGLE_FILL = .85
+
+
 @dataclass
 class MarkerFit:
     valid: bool = False
@@ -37,14 +40,14 @@ def reference_angle(yellow, red, centre):
     return wrap(math.degrees(math.atan2(c[0]*r[1]-c[1]*r[0], float(c @ r))))
 
 
-def _template_rectangle(contour):
+def _template_rectangle(contour, *, min_fill=.9):
     rect = cv2.minAreaRect(contour)
-    if min(rect[1]) >= 3 and cv2.contourArea(contour) >= .9 * np.prod(rect[1]):
+    if min(rect[1]) >= 3 and cv2.contourArea(contour) >= min_fill * np.prod(rect[1]):
         return rect
     return None
 
 
-def _rectangle_after_edge_cleanup(mask):
+def _rectangle_after_edge_cleanup(mask, *, min_fill=.9):
     # A thin protrusion can widen the enclosing rectangle considerably
     # when the tape is narrow. Discard only a small share of real pixels.
     cleaned = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -53,7 +56,7 @@ def _rectangle_after_edge_cleanup(mask):
     if not .95 * original <= remaining < original:
         return None
     contours, _ = cv2.findContours(cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    return _template_rectangle(contours[0]) if len(contours) == 1 else None
+    return _template_rectangle(contours[0], min_fill=min_fill) if len(contours) == 1 else None
 
 
 def learn_marker_template(full_mask, pivot_xy, red_xy):
@@ -61,11 +64,13 @@ def learn_marker_template(full_mask, pivot_xy, red_xy):
     contours = [c for c in contours if cv2.contourArea(c) >= 4]
     if len(contours) != 1:
         raise ValueError('Expose one complete rectangle before learning its template.')
-    rect = _template_rectangle(contours[0])
+    rect = _template_rectangle(contours[0], min_fill=TEMPLATE_MIN_RECTANGLE_FILL)
     if rect is None:
-        rect = _rectangle_after_edge_cleanup(full_mask)
+        rect = _rectangle_after_edge_cleanup(full_mask, min_fill=TEMPLATE_MIN_RECTANGLE_FILL)
         if rect is None:
-            raise ValueError('A fully exposed rectangular marker is required.')
+            raise ValueError(
+                f'A fully exposed rectangular marker is required ({TEMPLATE_MIN_RECTANGLE_FILL:.0%} fill).'
+            )
     y, r, centre = np.array(pivot_xy, float), np.array(red_xy, float), np.array(rect[0], float)
     span, radius = np.linalg.norm(r-y), np.linalg.norm(centre-y)
     if span < 50 or radius < 20:

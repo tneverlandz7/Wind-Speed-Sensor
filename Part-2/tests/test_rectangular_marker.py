@@ -27,6 +27,19 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_template_accepts_a_slightly_tapered_visible_strip(self):
+        api = self.api()
+        mask = np.zeros((320, 360), np.uint8)
+        cv2.fillConvexPoly(mask, np.array([[214, 120], [226, 120], [227, 200], [210, 200]]), 255)
+        # This complete contour fills about 85.4% of its enclosing rectangle.
+        pivot, reference = (100, 160), (100, 40)
+
+        template = api.learn_marker_template(mask, pivot, reference)
+
+        fit = api.fit_rectangular_marker(mask, mask, pivot, reference, template, (0, 0, 360, 320))
+        self.assertTrue(fit.valid, fit.status)
+        self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+
     def test_template_learns_a_narrow_strip_with_a_small_edge_spur(self):
         api = self.api()
         mask = np.zeros((320, 360), np.uint8)

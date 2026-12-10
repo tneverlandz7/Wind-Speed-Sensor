@@ -141,7 +141,8 @@ marker colour. Setup then:
    cut off by the crop.
 3. Captures the fully visible green rectangle for two seconds to learn its
    shape. Keep it steady until the capture ends. It requires at least 30 stable
-   frames and a 75% pass rate. The green box shows a colour candidate. The
+   frames and a 75% pass rate. The outline must fill at least 85% of its
+   fitted rectangle. The green box shows a colour candidate. The
    message below the image reports whether the frame passes the template
    checks. If the batch fails, read the reason in the terminal and press
    **Enter** to retry the capture or type **q** to cancel.
