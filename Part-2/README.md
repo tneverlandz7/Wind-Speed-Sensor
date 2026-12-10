@@ -178,8 +178,7 @@ colour tuning. Its screen width and height change as the strip rotates.
 The fit allows the observed strip to be up to 40% narrower, 80% wider or
 30% longer than learned, with small pixel allowances for narrow tape. It
 allows only two pixels of shortening to guard against a hidden end. The
-preview labels this fit `box`. A strip up to eight camera pixels wide can
-use a one-pixel edge allowance when comparing diagonal outlines.
+preview labels this fit `box`.
 The fit ranks candidates by how much of the observed marker lies inside the
 rectangle, how close the visible edges are, and how much of the outer boundary
 is supported. It skips the reading when competing fits disagree.
