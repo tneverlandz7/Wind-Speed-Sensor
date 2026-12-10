@@ -27,6 +27,41 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_diagonal_strip_uses_the_colour_candidate_box(self):
+        api = self.api()
+        pivot, reference = (145, 175), (145, 40)
+        roi = (0, 0, 410, 390)
+        points = np.array([[256, 140], [264, 140], [264, 210], [256, 210]])
+        upright = np.zeros((390, 410), np.uint8)
+        cv2.fillConvexPoly(upright, points, 255)
+        template = api.learn_marker_template(upright, pivot, reference)
+
+        for rotation in (-35, 35, 55):
+            with self.subTest(rotation=rotation):
+                # One more pixel on either side simulates a slightly wider mask.
+                live = points + np.array([[-1, 0], [1, 0], [1, 0], [-1, 0]])
+                transform = cv2.getRotationMatrix2D(pivot, rotation, 1)
+                polygon = np.rint(cv2.transform(live[None].astype(float), transform)[0]).astype(np.int32)
+                frame = np.zeros_like(upright)
+                cv2.fillConvexPoly(frame, polygon, 255)
+
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+
+                self.assertTrue(fit.valid, fit.status)
+                self.assertEqual(fit.source, 'box')
+                x, y, w, h = cv2.boundingRect(polygon)
+                np.testing.assert_array_equal(fit.corners, [[x, y], [x+w-1, y], [x+w-1, y+h-1], [x, y+h-1]])
+                self.assertAlmostEqual(fit.angle_deg, -90 + rotation, delta=1)
+
+                live[:2, 1] += 12
+                clipped = np.rint(cv2.transform(live[None].astype(float), transform)[0]).astype(np.int32)
+                frame.fill(0)
+                cv2.fillConvexPoly(frame, clipped, 255)
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+                self.assertNotEqual(fit.source, 'box')
+                if fit.valid:
+                    self.assertAlmostEqual(fit.angle_deg, -90 + rotation, delta=1)
+
     def test_template_accepts_visible_strip_at_eighty_percent_fill(self):
         mask = np.zeros((320, 360), np.uint8)
         cv2.fillConvexPoly(mask, np.array([[213, 120], [225, 120], [228, 200], [209, 200]]), 255)
