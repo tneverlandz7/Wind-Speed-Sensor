@@ -26,6 +26,28 @@ WINDOWS = [
 
 
 class OfflineThickPlateCalibrationTests(unittest.TestCase):
+    def test_calibration_allows_two_degree_fluctuations_and_zero_stays_strict(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, start, end, expected in (('thick-2', 1026, 1038, True), ('zero-thick', 1000, 1012, False)):
+                with self.subTest(window=name), tempfile.TemporaryDirectory(dir=root) as case:
+                    run, reference = self.create_run(case)
+                    path = run / 'readings.csv'
+                    with path.open(newline='') as stream:
+                        rows = list(csv.DictReader(stream))
+                    for index, row in enumerate(rows):
+                        if start <= float(row['frame_epoch_s']) < end:
+                            angle = float(row['thick_reference_angle_deg'])
+                            row['thick_reference_angle_deg'] = angle + (2 if index % 2 else -2)
+                    with path.open('w', newline='') as stream:
+                        writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+                        writer.writeheader()
+                        writer.writerows(rows)
+                    result = analyse_run(run, reference)
+                    windows = json.loads((result / 'summary.json').read_text())['windows']
+                    window = next(window for window in windows if window['name'] == name)
+                    self.assertEqual(window['accepted'], expected)
+                    self.assertAlmostEqual(window['std_angle_deg'], 2)
+
     def test_reviewed_curves_work_through_live_entry_point_and_realign_independently(self):
         from plate_calibration import load_bundle
         from reference_config import make_reference_setup

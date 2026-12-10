@@ -265,6 +265,11 @@ and coverage. Type **yes** only if the mounted sensor matches and the held-out
 validation is acceptable. Otherwise leave the candidate archived and adjust
 the experiment or setup before analysing again.
 
+Calibration and validation windows allow up to 2.5° of plate-angle standard
+deviation by default. The no-wind zero limit stays at 1°. The reference speed
+has its own stability check, and the fitter uses the mean of each accepted
+window.
+
 The active model contains one thick plate curve. If the camera moves, run
 setup again and check the no-wind angle. Changes to the plate or marker
 geometry require new calibration.
@@ -299,6 +304,19 @@ record angles while waiting for matching zero evidence. `sensor_setup.json`
 remains the original geometry. If the viewing angle changed substantially,
 verify the curve with the reference sensor because the two fixed markers
 only establish position, image rotation and scale.
+
+## Test the serial output
+
+Run `python serial_test.py` on the Pi to keep the normal camera preview and
+measurement CSV while the laptop receives a synthetic speed from 0 to 10 m/s.
+Each speed lasts five seconds, with a fixed 0.500 m/s uncertainty. The serial
+test sends one 55-second sequence. Use `python serial_test.py --serial-only`
+to test the cable without starting the camera or loading calibration files.
+
+The script uses PySerial (`python3-serial` on Raspberry Pi OS) and sends
+200 lines per second through `/dev/ttyAMA0` at 115200 baud. Use Wind Tunnel
+Logger 1.1.0 or newer for the two-column format. See the
+[course serial cable guide](https://github.com/Dkaka/COMP0219_Tutorials/tree/main/pi_serial_cable#4-data-format-for-the-demonstration).
 
 ## Saved and generated files
 

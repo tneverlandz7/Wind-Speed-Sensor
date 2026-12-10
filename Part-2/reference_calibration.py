@@ -29,7 +29,7 @@ class AnalysisSettings:
     max_gap_s: float = 1.0
     min_camera_samples: int = 30
     min_valid_fraction: float = .90
-    max_angle_std_deg: float = 1.0
+    max_angle_std_deg: float = 2.5
     reference_std_floor_m_s: float = .10
     reference_std_fraction: float = .05
     zero_reference_limit_m_s: float = .20
@@ -45,8 +45,8 @@ class AnalysisSettings:
             raise ValueError('Gap limit must be positive.')
         if type(self.min_camera_samples) is not int or self.min_camera_samples < 30:
             raise ValueError('At least 30 camera samples are required by the model.')
-        if not .90 <= self.min_valid_fraction <= 1 or not 0 <= self.max_angle_std_deg <= 1:
-            raise ValueError('Camera settings must meet the model gates: fraction >= .90, std <= 1 degree.')
+        if not .90 <= self.min_valid_fraction <= 1:
+            raise ValueError('Camera valid fraction must be between .90 and 1.')
 
 
 def provenance(path):
@@ -236,9 +236,12 @@ def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capt
         if selected:
             plate_rows=[dict(frame_epoch_s=r['aligned_epoch_s'],status=r['statuses'][selected],
                 raw_angle_deg=r['angles'][selected],angle_deg=r['angles'][selected]) for r in raw]
-            stats=summarise_observations(plate_rows,settings.min_camera_samples);summary.update(stats)
-            if (not stats['quality_ok'] or stats['valid_fraction'] < settings.min_valid_fraction
-                    or stats['std_angle_deg'] > settings.max_angle_std_deg):
+            max_std = min(1.0, settings.max_angle_std_deg) if role == 'zero' else settings.max_angle_std_deg
+            stats = summarise_observations(plate_rows, settings.min_camera_samples,
+                                           min_valid_fraction=settings.min_valid_fraction,
+                                           max_angle_std_deg=max_std)
+            summary.update(stats)
+            if not stats['quality_ok']:
                 reasons.append(f'{selected}: insufficient valid readings or unstable angle')
             for times,label in (([r['aligned_epoch_s'] for r in raw],'camera'),
                 ([r['aligned_epoch_s'] for r in raw if r['angles'][selected] is not None],'usable camera'),
