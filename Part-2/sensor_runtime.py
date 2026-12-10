@@ -93,6 +93,10 @@ def apply_plate_models(row, curves, zero_ready=None):
             result[model_key] = 'zero check required'
             continue
         deflection = result.get(plate + '_deflection_deg')
+        if deflection is not None and math.isfinite(deflection) and deflection <= 0 <= curve.angles[0]:
+            result[speed_key] = 0.0
+            result[model_key] = 'ok'
+            continue
         if deflection is not None and abs(deflection) <= 1e-9:
             result[model_key] = 'no measurable deflection'
             continue

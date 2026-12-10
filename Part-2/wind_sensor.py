@@ -30,8 +30,8 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
     print(f'Logging to {path}')
     print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['session_geometry']['roi']}")
     print('Reporting the green thick plate. Unavailable angles show no speed.')
-    if preview and fixed_references and not zero_ready.get('thick'):
-        print('Zero check required. Turn airflow off, let the plate settle, then press z in the preview.')
+    if preview and fixed_references:
+        print('To set the run zero, turn airflow off, let the plate settle, then press z in the preview.')
     display_at = last_status_at = 0
     count = 0
     closed_cleanly = False
@@ -68,21 +68,26 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                         break
                     if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) == 0:
                         break
-                    if key == ord('z') and fixed_references and 'thick' in curves and not zero_ready['thick']:
+                    if key == ord('z') and fixed_references and 'thick' in curves:
                         try:
                             evidence = capture_zero_evidence(camera, setup, session.config, 'thick',
                                                              fixed_references=True)
                         except CaptureCancelled:
                             print('Zero check cancelled. Press z to retry.')
                             continue
-                        setup['zero_checks'] = dict(setup.get('zero_checks', {}), thick=evidence)
-                        write_json(folder / 'setup.json', setup)
-                        zero_ready['thick'] = check_session_zero(setup, bundle, curves['thick'])
-                        if zero_ready['thick']:
-                            print('Zero check passed.')
+                        curve = curves['thick']
+                        checks = dict(setup.get('zero_checks', {}), thick=evidence)
+                        passed = check_session_zero(dict(setup, zero_checks=checks), {}, curve)
+                        if passed or not zero_ready['thick']:
+                            setup['zero_checks'] = checks
+                            write_json(folder / 'setup.json', setup)
+                        if passed:
+                            baselines['thick'] = evidence['mean_angle_deg']
+                            zero_ready['thick'] = True
+                            print(f"Run zero set to {baselines['thick']:+.2f} deg.")
                         else:
                             mean = evidence['mean_angle_deg']
-                            offset = 'unavailable' if mean is None else f"{angular_difference(mean, baselines['thick']):+.2f} deg"
+                            offset = 'unavailable' if mean is None else f"{angular_difference(mean, curve.baseline_angle):+.2f} deg"
                             print(f"Zero check failed. Valid frames {evidence['valid_count']}/{evidence['sample_count']}, "
                                   f"angle standard deviation {evidence['std_angle_deg']}, offset {offset}. Press z to retry.")
         closed_cleanly = True

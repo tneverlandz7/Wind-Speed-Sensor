@@ -135,7 +135,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         curve = PlateCurve('thick', setup['plate_ids']['thick'], -95, (2, 8), (2, 8), 2, 8)
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={'thick': curve})
-        angles = iter((None, -95))
+        angles = iter((None, -94, None, -92))
 
         def zero_samples(camera, observe, title, **kwargs):
             self.assertEqual(kwargs.get('duration'), 2)
@@ -147,7 +147,7 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('wind_sensor.render_observation'),
             patch('wind_sensor.cv2.imshow'),
             patch('wind_sensor.cv2.getWindowProperty', return_value=1),
-            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzq')),
+            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzzzq')),
             patch('wind_sensor.cv2.destroyAllWindows'),
             patch('sensor_setup.capture_stable_angles', side_effect=zero_samples),
         ):
@@ -155,8 +155,9 @@ class SensorSessionV2Tests(unittest.TestCase):
             with path.open(newline='') as stream:
                 rows = list(csv.DictReader(stream))
             saved = json.loads((path.parent / 'setup.json').read_text())
-        self.assertEqual([row['thick_wind_speed_m_s'] for row in rows], ['', '', '5.0'])
-        self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -95)
+        speeds = [float(row['thick_wind_speed_m_s']) if row['thick_wind_speed_m_s'] else None for row in rows]
+        self.assertEqual(speeds, [None, None, 4.0, 4.0, 2.0])
+        self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -92)
         self.assertEqual(saved['zero_checks']['thick']['valid_count'], 10)
         self.assertTrue(saved['zero_checks']['thick']['quality_ok'])
         self.assertNotIn('zero_checks', setup)

@@ -13,11 +13,23 @@ def curve(plate, low, high):
 
 
 class ReferenceModelRuntimeTests(unittest.TestCase):
-    def test_stationary_plate_does_not_publish_zero_wind(self):
+    def test_stationary_plate_reports_zero_for_positive_angle_curve(self):
         row = {'thick_status': 'ok', 'thick_deflection_deg': 0.0}
         result = apply_plate_models(row, {'thick': curve('thick', 0, 4)})
-        self.assertIsNone(result['thick_wind_speed_m_s'])
-        self.assertEqual(result['thick_model_status'], 'no measurable deflection')
+        self.assertEqual(result['thick_wind_speed_m_s'], 0.0)
+        self.assertEqual(result['thick_model_status'], 'ok')
+
+    def test_negative_deflection_reports_zero_for_positive_angle_curve(self):
+        row = {'thick_status': 'ok', 'thick_deflection_deg': -1.82}
+        model = PlateCurve('thick', 'profile', 0., (2., 4., 6.), (2., 4., 6.), 2., 6.)
+        result = apply_plate_models(row, {'thick': model}, {'thick': True})
+        self.assertEqual(result['thick_wind_speed_m_s'], 0.0)
+        self.assertEqual(result['thick_model_status'], 'ok')
+        gated = apply_plate_models(row, {'thick': model}, {'thick': False})
+        self.assertIsNone(gated['thick_wind_speed_m_s'])
+        negative_model = PlateCurve('thick', 'profile', 0., (-3., -2., -1.), (3., 2., 1.), 1., 3.)
+        result = apply_plate_models(row, {'thick': negative_model}, {'thick': True})
+        self.assertAlmostEqual(result['thick_wind_speed_m_s'], 1.82)
 
     def test_newer_calibration_zero_replaces_old_failed_check(self):
         model = curve('thick', 0, 4)

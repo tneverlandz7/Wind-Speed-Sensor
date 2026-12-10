@@ -291,17 +291,19 @@ or unclear at startup, the program reports the problem before measuring.
 Restart if the camera or sensor moves during a run.
 
 The preview and CSV report the thick plate's angle, deflection, `thick_*`
-fit diagnostics, and speed. A missing green angle, a failed zero check or an
-angle outside the curve leaves speed blank. At the rest angle, the status
-is `no measurable deflection`. Press **q**
+fit diagnostics, and speed. For a curve calibrated on positive deflections,
+zero and negative deflections report 0 m/s once the zero check passes. A
+missing angle or failed zero check leaves speed blank. Positive angles outside
+the curve also leave speed blank. Press **q**
 in the preview or **Ctrl+C** in the terminal to stop. Runs are saved under
 `sensor_runs/`.
 
-If the active alignment needs a zero check, turn airflow off, wait for the
-plate to settle, then press **z** in the preview. The two-second check needs at
+To set the zero for this run, turn airflow off, wait for the plate to settle,
+then press **z** in the preview. You can repeat this during the run. The two-second check needs at
 least 10 valid frames and a 90% pass rate. The mean resting angle must be within
 5° of the calibrated zero, with a standard deviation of at most 1°.
-A passing check allows reuse of the compatible curve and is saved with the run. Headless runs can still
+A passing check uses the measured resting angle for subsequent deflections
+and saves it with the run. Headless runs can still
 record angles while waiting for matching zero evidence. `sensor_setup.json`
 remains the original geometry. If the viewing angle changed substantially,
 verify the curve with the reference sensor because the two fixed markers
