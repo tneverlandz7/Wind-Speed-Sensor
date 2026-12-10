@@ -27,6 +27,34 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_narrow_steep_strip_tolerates_the_pixelated_boundary(self):
+        api = self.api()
+        pivot, reference = (145, 175), (145, 40)
+        roi = (0, 0, 410, 390)
+        points = np.array([[258, 140], [262, 140], [262, 210], [258, 210]])
+        initial = np.zeros((390, 410), np.uint8)
+        cv2.fillConvexPoly(initial, points, 255)
+        template = api.learn_marker_template(initial, pivot, reference)
+
+        for rotation in (55, 60, 75):
+            with self.subTest(rotation=rotation):
+                transform = cv2.getRotationMatrix2D(pivot, rotation, 1)
+                corners = cv2.transform(points[None].astype(float), transform)[0]
+                frame = np.zeros_like(initial)
+                cv2.fillConvexPoly(frame, np.rint(corners).astype(np.int32), 255)
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+                self.assertTrue(fit.valid, fit.status)
+                self.assertEqual(fit.source, 'box')
+                self.assertAlmostEqual(fit.angle_deg, -90 + rotation, delta=1)
+
+                shortened = points.copy()
+                shortened[:2, 1] += 10
+                corners = cv2.transform(shortened[None].astype(float), transform)[0]
+                frame.fill(0)
+                cv2.fillConvexPoly(frame, np.rint(corners).astype(np.int32), 255)
+                fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)
+                self.assertNotEqual(fit.source, 'box')
+
     def test_box_accepts_larger_size_variations_on_a_complete_diagonal_strip(self):
         api = self.api()
         pivot, reference = (145, 175), (145, 40)
@@ -42,7 +70,7 @@ class RectangleTests(unittest.TestCase):
             return frame
 
         template = api.learn_marker_template(marker(16, 70, 0), pivot, reference)
-        for width, length in ((24, 84), (12, 70)):
+        for width, length in ((24, 84), (12, 70), (24, 89)):
             with self.subTest(width=width, length=length):
                 frame = marker(width, length, 35)
                 fit = api.fit_rectangular_marker(frame, frame, pivot, reference, template, roi)

@@ -114,15 +114,29 @@ def edge_sample_fractions(count):
     return np.linspace(0, 1, count)[:, None]
 
 
-def _mask_agreement(mask, corners):
-    """Compare one observed contour mask with a polygon in local coordinates."""
+def _mask_agreement(mask, corners, *, allow_pixel_border=False):
+    """Compare the masks, optionally checking a one-pixel boundary allowance."""
     h, w = mask.shape
     left, top = np.minimum(np.floor(corners.min(axis=0)).astype(int), (0, 0))
     right, bottom = np.maximum(np.ceil(corners.max(axis=0)).astype(int) + 1, (w, h))
     expected = np.zeros((bottom - top, right - left), np.uint8)
     cv2.fillConvexPoly(expected, np.rint(corners - (left, top)).astype(np.int32), 255)
-    overlap = cv2.countNonZero(expected[-top:h-top, -left:w-left] & mask)
-    return overlap / (cv2.countNonZero(expected) + cv2.countNonZero(mask) - overlap)
+    region = np.s_[-top:h-top, -left:w-left]
+    overlap = cv2.countNonZero(expected[region] & mask)
+    expected_area = cv2.countNonZero(expected)
+    observed_area = cv2.countNonZero(mask)
+    agreement = overlap / (expected_area + observed_area - overlap)
+    if not allow_pixel_border or not .70 <= agreement < VISIBLE_BOX_MIN_FILL:
+        return agreement, 0.
+
+    # Check both directions so a one-pixel step at a diagonal is harmless,
+    # while missing or extra regions still reduce the match.
+    observed = np.zeros_like(expected)
+    observed[region] = mask
+    kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    expected_coverage = cv2.countNonZero(expected & cv2.dilate(observed, kernel)) / expected_area
+    observed_coverage = cv2.countNonZero(observed & cv2.dilate(expected, kernel)) / observed_area
+    return agreement, min(expected_coverage, observed_coverage)
 
 
 def _groups(mask, max_gap, max_extent, hypothesis_limit=512):
@@ -273,9 +287,9 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         rect = cv2.minAreaRect(contour)
         observed_width, observed_length = sorted(rect[1])
         expected_width, expected_length = expected_sizes
-        min_width = max(3, expected_width - max(2, .35 * expected_width))
-        max_width = expected_width + max(4, .75 * expected_width)
-        max_length = expected_length + max(4, .25 * expected_length)
+        min_width = max(3, expected_width - max(2, .40 * expected_width))
+        max_width = expected_width + max(4, .80 * expected_width)
+        max_length = expected_length + max(4, .30 * expected_length)
         # Allow a much wider silhouette, but a shortened strip may have a
         # hidden end and an incorrect box centre.
         if not min_width <= observed_width <= max_width or not expected_length - 2 <= observed_length <= max_length:
@@ -298,8 +312,10 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
             return None
 
         observed_box = cv2.boxPoints(rect).astype(float)
-        agreement = _mask_agreement(raw_group, observed_box)
-        if agreement < VISIBLE_BOX_MIN_FILL:
+        agreement, border_agreement = _mask_agreement(
+            raw_group, observed_box, allow_pixel_border=observed_width <= 8,
+        )
+        if agreement < VISIBLE_BOX_MIN_FILL and border_agreement < .95:
             return None
         world_box = observed_box + origin
         if (world_box[:, 0].min() <= x or world_box[:, 1].min() <= top
@@ -347,7 +363,7 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
 
         # Compare the fitted silhouette with observed pixels, including the
         # ends of the strip. Close corners alone cannot fill in missing tape.
-        agreement = _mask_agreement(raw_group, predicted - origin)
+        agreement, _ = _mask_agreement(raw_group, predicted - origin)
         if agreement < .9:
             return None
         residual = float(np.median(errors))
