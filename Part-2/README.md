@@ -320,8 +320,9 @@ Logger 1.1.0 or newer for the two-column format. See the
 
 ## Saved and generated files
 
-Tuning, setup, active calibration, recordings and snapshots are local Pi
-data ignored by Git. The single-plate workflow uses version 3 artifacts.
+Tuning, the active setup and the active calibration are local Pi files
+ignored by Git. Recordings and snapshots under `sensor_runs/` can be tracked.
+The single-plate workflow uses version 3 artifacts.
 Start with new tuning, setup, and calibration for this assembly. Keep earlier
 runs and their reference CSVs as historical records.
 
