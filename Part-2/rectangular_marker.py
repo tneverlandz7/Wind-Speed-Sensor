@@ -37,14 +37,35 @@ def reference_angle(yellow, red, centre):
     return wrap(math.degrees(math.atan2(c[0]*r[1]-c[1]*r[0], float(c @ r))))
 
 
+def _template_rectangle(contour):
+    rect = cv2.minAreaRect(contour)
+    if min(rect[1]) >= 3 and cv2.contourArea(contour) >= .9 * np.prod(rect[1]):
+        return rect
+    return None
+
+
+def _rectangle_after_edge_cleanup(mask):
+    # A thin protrusion can widen the enclosing rectangle considerably
+    # when the tape is narrow. Discard only a small share of real pixels.
+    cleaned = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    remaining = cv2.countNonZero(cleaned)
+    original = cv2.countNonZero(mask)
+    if not .95 * original <= remaining < original:
+        return None
+    contours, _ = cv2.findContours(cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return _template_rectangle(contours[0]) if len(contours) == 1 else None
+
+
 def learn_marker_template(full_mask, pivot_xy, red_xy):
     contours, _ = cv2.findContours(full_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     contours = [c for c in contours if cv2.contourArea(c) >= 4]
     if len(contours) != 1:
         raise ValueError('Expose one complete rectangle before learning its template.')
-    rect = cv2.minAreaRect(contours[0])
-    if min(rect[1]) < 3 or cv2.contourArea(contours[0]) / np.prod(rect[1]) < .9:
-        raise ValueError('A fully exposed rectangular marker is required.')
+    rect = _template_rectangle(contours[0])
+    if rect is None:
+        rect = _rectangle_after_edge_cleanup(full_mask)
+        if rect is None:
+            raise ValueError('A fully exposed rectangular marker is required.')
     y, r, centre = np.array(pivot_xy, float), np.array(red_xy, float), np.array(rect[0], float)
     span, radius = np.linalg.norm(r-y), np.linalg.norm(centre-y)
     if span < 50 or radius < 20:
@@ -126,6 +147,7 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
     base = project(0.)
     edges = np.roll(base,-1,axis=0)-base
     lengths = np.linalg.norm(edges,axis=1)
+    expected_sizes = sorted(lengths[:2])
     expected_area = abs(cv2.contourArea(base.astype(np.float32)))
     x,top,w,h = roi
     if expected_area < limits.get('min_area',1): return MarkerFit(status='marker too small')
@@ -196,6 +218,15 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         return (cost + 1 - boundary_support, float(angle), corners, float(support),
                 residual, cost, boundary_support, tuple(supported_edges))
 
+    def score_full_rectangle(rect, pixels, offset=(0, 0)):
+        if not all(abs(actual - expected) <= max(1., .03 * expected)
+                   for actual, expected in zip(sorted(rect[1]), expected_sizes)):
+            return None
+        centre = np.asarray(rect[0]) + offset
+        angle = sweep_centre + wrap(reference_angle(y, r, centre) - sweep_centre)
+        full = score(angle, pixels) if low <= angle <= high else None
+        return full if full is not None and full[3] >= .9 else None
+
     def fit_visible_quadrilateral(rigid_angles=()):
         # Only a single intact-looking silhouette can use its observed corners.
         # Closing may connect pieces, so derive the corners from raw evidence.
@@ -262,13 +293,15 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
         if len(pixels) < min_support*expected_area: continue
         if gx<=x or gy<=top or gx+gw>=x+w or gy+gh>=top+h:
             clipped=True; continue
-        rect=cv2.minAreaRect(points)
-        angle = sweep_centre + wrap(reference_angle(y,r,rect[0]) - sweep_centre)
-        full = score(angle, pixels) if low <= angle <= high else None
-        expected_sizes = sorted(lengths[:2])
-        matched_sizes = all(abs(actual - expected) <= max(1., .03 * expected)
-                            for actual, expected in zip(sorted(rect[1]), expected_sizes))
-        if full is not None and full[3]>=.9 and matched_sizes:
+        full = score_full_rectangle(cv2.minAreaRect(points), pixels)
+        if full is None and len(fragments) == 1:
+            # Use the cleaned outline to propose a centre; score against the
+            # original colour evidence so missing edges still count.
+            box = np.s_[gy:gy+gh, gx:gx+gw]
+            cleaned_rect = _rectangle_after_edge_cleanup(processed_mask[box] & group_mask[box])
+            if cleaned_rect is not None:
+                full = score_full_rectangle(cleaned_rect, pixels, (gx, gy))
+        if full is not None:
             candidates.append((full,fragments,len(pixels),'full' if len(fragments)==1 else 'split'))
             continue
         # At coarse angles only test expanded containment. Area, crop, and

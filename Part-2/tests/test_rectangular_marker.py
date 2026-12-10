@@ -27,6 +27,28 @@ def scene(angle=0, split=False, partial=False):
 
 
 class RectangleTests(unittest.TestCase):
+    def test_template_learns_a_narrow_strip_with_a_small_edge_spur(self):
+        api = self.api()
+        mask = np.zeros((320, 360), np.uint8)
+        mask[120:201, 210:225] = 255
+        mask[160, 225:230] = 255
+        pivot, reference = (100, 160), (100, 40)
+
+        # Setup passes the marker's tight bounding crop and local reference coordinates.
+        template = api.learn_marker_template(mask[120:201, 210:230], (-110, 40), (-110, -80))
+
+        self.assertAlmostEqual(template['radius_ratio'], 117 / 120, delta=.01)
+        fit = api.fit_rectangular_marker(mask, mask, pivot, reference, template, (0, 0, 360, 320))
+        self.assertTrue(fit.valid, fit.status)
+        self.assertAlmostEqual(fit.angle_deg, -90, delta=1)
+
+    def test_template_still_rejects_a_strip_with_a_substantial_missing_edge(self):
+        mask = np.zeros((320, 360), np.uint8)
+        mask[120:201, 210:225] = 255
+        mask[120:165, 218:225] = 0
+        with self.assertRaisesRegex(ValueError, 'fully exposed'):
+            self.api().learn_marker_template(mask, (100, 160), (100, 40))
+
     def test_short_radius_rasterised_occlusion_does_not_get_a_full_fit(self):
         api = self.api()
         pivot, reference = (115, 115), (115, 50)
