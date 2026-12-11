@@ -314,12 +314,22 @@ only establish position, image rotation and scale.
 
 ## Send live readings to the Wind Tunnel Logger
 
-`wind_sensor.py` sends the latest valid camera-based speed over the Pi serial
-port at 200 lines per second. Each line is `speed,uncertainty`, with both
-values in m/s to three decimal places. The uncertainty is a temporary fixed
-value of `0.500`. The sender pauses during a zero check, when the speed is
-unavailable, or when the camera stops producing fresh readings. The terminal
-and CSV continue to work if the serial port is unavailable.
+`wind_sensor.py` sends 200 serial lines per second. It interpolates between
+valid camera speed readings with a 200 ms delay so the logger shows a smooth
+ramp between camera frames. The Pi CSV, terminal and preview use the original
+per-frame speeds. Each serial line is `speed,uncertainty`, with both values
+in m/s to three decimal places. The uncertainty is a temporary fixed `0.500`.
+
+The sender waits for two valid readings at startup and after tracking loss
+or a zero check. If the next camera result is briefly late, it repeats the
+last valid speed for up to 300 ms after that reading. A longer gap clears the
+buffer. Set `SERIAL_INTERPOLATION_DELAY_S = 0` in `wind_sensor.py` to compare
+with the original repeat-latest mode. The terminal and CSV continue to work
+if the serial port is unavailable.
+
+The logger timestamps values on arrival, so account for the 200 ms delay
+when comparing a live fan-speed change with the tunnel reference. For offline
+timing comparisons, use the original camera CSV timestamps.
 
 ## Test the serial output
 

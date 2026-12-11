@@ -17,6 +17,7 @@ from sensor_serial import live_serial
 # Set False to measure without desktop drawing overhead; stop with Ctrl+C.
 SHOW_PREVIEW = True
 SERIAL_UNCERTAINTY_M_S = 0.5
+SERIAL_INTERPOLATION_DELAY_S = 0.20
 
 
 def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None,
@@ -124,7 +125,9 @@ def main(*, serial_enabled=True):
         try:
             start_camera(camera, setup)
             active = acquire_run_alignment(camera, setup, preview=SHOW_PREVIEW)
-            output = live_serial(SERIAL_UNCERTAINTY_M_S) if serial_enabled else nullcontext()
+            output = nullcontext()
+            if serial_enabled:
+                output = live_serial(SERIAL_UNCERTAINTY_M_S, interpolation_delay_s=SERIAL_INTERPOLATION_DELAY_S)
             with output as publish_speed:
                 run_sensor(camera, active, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock(),
                            fixed_references=True, publish_speed=publish_speed)
