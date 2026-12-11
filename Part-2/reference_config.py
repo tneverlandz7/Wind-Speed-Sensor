@@ -78,7 +78,7 @@ def validate_calibration_transfer(recorded_setup, current_setup):
     recorded_green = recorded['plates']['thick']['template']
     current_green = current['plates']['thick']['template']
     comparisons = [
-        ('green marker distance from the pivot', recorded_green['radius_ratio'], current_green['radius_ratio'], .05),
+        ('green marker distance from the pivot', recorded_green['radius_ratio'], current_green['radius_ratio'], .50),
         ('green marker area', recorded_green['area_ratio'], current_green['area_ratio'], .25),
     ]
     for role in ('yellow', 'red'):

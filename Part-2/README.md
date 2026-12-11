@@ -277,7 +277,7 @@ The active model contains one thick plate curve. If rerunning `sensor_setup.py`
 changes the setup profile while the physical assembly stays the same, rerun
 `calibrate_from_csv.py` with the original camera run and reference CSV. When
 you type **yes**, the fitter compares the recorded and current marker geometry
-using the orange-to-red span as the scale. It accepts stretches of up to 5% in
+using the orange-to-red span as the scale. It accepts changes of up to 50% in
 green-to-pivot distance and changes of up to 25% in each marker's area after
 normalizing by that span. The active curve then uses the new profile. Check
 the zero in `wind_sensor.py` with the fan off before taking readings. A

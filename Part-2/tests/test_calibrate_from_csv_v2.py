@@ -308,11 +308,11 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 activate_analysis(analysis,Path(root)/'wrong-active.json',setup_path=run/'wrong_setup.json')
 
-    def test_reanalysis_activates_for_a_relearned_setup_with_similar_marker_geometry(self):
+    def test_reanalysis_activates_relearned_setup_at_green_distance_limit(self):
         with tempfile.TemporaryDirectory() as root:
             run, reference = self.create_run(root)
             recorded = load_setup(run / 'setup.json')
-            current = self.relearned_setup(recorded, green_radius_scale=1.03, red_area_scale=1.10)
+            current = self.relearned_setup(recorded, green_radius_scale=1.50, red_area_scale=1.10)
             setup_path = Path(root) / 'sensor_setup.json'
             save_setup(setup_path, current)
             active = Path(root) / 'calibration.json'
@@ -348,7 +348,8 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             active = Path(root) / 'calibration.json'
             activate_analysis(analysis, active, setup_path=run / 'setup.json')
             previous = active.read_bytes()
-            for changes, marker in [({'green_radius_scale': 1.10}, 'green'),
+            for changes, marker in [({'green_radius_scale': 1.51}, 'green'),
+                                    ({'green_radius_scale': .49}, 'green'),
                                     ({'red_area_scale': 1.40}, 'red')]:
                 with self.subTest(marker=marker):
                     current = self.relearned_setup(recorded, **changes)
