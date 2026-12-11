@@ -269,9 +269,10 @@ validation is acceptable. Otherwise leave the candidate archived and adjust
 the experiment or setup before analysing again.
 
 Calibration and validation windows allow up to 2.5° of plate-angle standard
-deviation by default. The no-wind zero limit stays at 1°. The reference speed
-has its own stability check, and the fitter uses the mean of each accepted
-window.
+deviation by default. The no-wind window requires plate-angle standard
+deviation of at most 1° and a mean reference speed within ±1.0 m/s. The report
+flags variation in reference speed, and the fitter uses the mean of each
+accepted window.
 
 The active model contains one thick plate curve. If rerunning `sensor_setup.py`
 changes the setup profile while the physical assembly stays the same, rerun

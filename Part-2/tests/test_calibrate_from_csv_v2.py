@@ -33,6 +33,39 @@ WINDOWS = [
 
 
 class OfflineThickPlateCalibrationTests(unittest.TestCase):
+    def test_reference_speed_variation_is_reported_without_rejecting_windows(self):
+        for zero_mean, expected in ((1.0, True), (1.01, False)):
+            with self.subTest(zero_mean=zero_mean), tempfile.TemporaryDirectory() as root:
+                run, reference = self.create_run(root)
+                with reference.open(newline='') as stream:
+                    rows = list(csv.DictReader(stream))
+                for index, row in enumerate(rows):
+                    timestamp = float(row['timestamp_epoch'])
+                    variation = .5 if index % 2 else -.5
+                    if 1000 <= timestamp < 1012:
+                        row['value_raw_mps'] = zero_mean + variation
+                    elif 1026 <= timestamp < 1038 or 1065 <= timestamp < 1077:
+                        row['value_raw_mps'] = float(row['value_raw_mps']) + variation
+                with reference.open('w', newline='') as stream:
+                    writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+                    writer.writeheader()
+                    writer.writerows(rows)
+
+                analysis = analyse_run(run, reference)
+                windows = {row['name']: row for row in
+                           json.loads((analysis / 'summary.json').read_text())['windows']}
+                zero = windows['zero-thick']
+                self.assertEqual(zero['accepted'], expected)
+                self.assertAlmostEqual(zero['reference_speed_m_s'], zero_mean)
+                self.assertAlmostEqual(zero['reference_std_m_s'], .5)
+                self.assertTrue(zero['reference_unsteady'])
+                if expected:
+                    for name in ('thick-2', 'thick-val-low'):
+                        self.assertTrue(windows[name]['accepted'])
+                        self.assertTrue(windows[name]['reference_unsteady'])
+                else:
+                    self.assertEqual(zero['reason'], 'zero reference is not near zero')
+
     def test_calibration_allows_two_degree_fluctuations_and_zero_stays_strict(self):
         with tempfile.TemporaryDirectory() as root:
             for name, start, end, expected in (('thick-2', 1026, 1038, True), ('zero-thick', 1000, 1012, False)):

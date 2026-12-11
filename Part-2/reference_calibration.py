@@ -32,7 +32,7 @@ class AnalysisSettings:
     max_angle_std_deg: float = 2.5
     reference_std_floor_m_s: float = .10
     reference_std_fraction: float = .05
-    zero_reference_limit_m_s: float = .20
+    zero_reference_limit_m_s: float = 1.0
     repeat_speed_tolerance_m_s: float = .10
 
     def __post_init__(self):
@@ -211,9 +211,9 @@ def summarise_windows(run_dir, reference_path, alignment, settings=None, *, capt
         mean=std=None
         if ref:
             speeds=np.array([r['value_raw_mps'] for r in ref]);mean=math.fsum(speeds)/len(speeds);std=float(np.std(speeds))
-            summary.update(reference_speed_m_s=mean,reference_std_m_s=std,
+            unsteady = std > max(settings.reference_std_floor_m_s, settings.reference_std_fraction * abs(mean))
+            summary.update(reference_speed_m_s=mean,reference_std_m_s=std,reference_unsteady=unsteady,
                            reference_min_m_s=float(np.min(speeds)),reference_max_m_s=float(np.max(speeds)))
-            if std>max(settings.reference_std_floor_m_s,settings.reference_std_fraction*abs(mean)):reasons.append('reference: speed is not steady enough')
         role,target=window['role'],window['target']
         if role=='zero':
             selected=target
