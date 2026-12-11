@@ -33,6 +33,43 @@ WINDOWS = [
 
 
 class OfflineThickPlateCalibrationTests(unittest.TestCase):
+    def test_fitted_curve_can_activate_without_usable_validation(self):
+        for has_validation in (True, False):
+            with self.subTest(has_validation=has_validation), tempfile.TemporaryDirectory() as root:
+                run, reference = self.create_run(root)
+                if has_validation:
+                    path = run / 'readings.csv'
+                    start, end = 1065, 1077
+                    second_start, second_end = 1117, 1129
+                    with path.open(newline='') as stream:
+                        rows = list(csv.DictReader(stream))
+                    for row in rows:
+                        timestamp = float(row['frame_epoch_s'])
+                        if start <= timestamp < end or second_start <= timestamp < second_end:
+                            row['thick_reference_angle_deg'] = 60
+                else:
+                    path = run / 'windows.csv'
+                    with path.open(newline='') as stream:
+                        rows = [row for row in csv.DictReader(stream) if row['role'] != 'val']
+                with path.open('w', newline='') as stream:
+                    writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+                    writer.writeheader()
+                    writer.writerows(rows)
+
+                analysis = analyse_run(run, reference)
+                manifest = json.loads((analysis / 'analysis.json').read_text())
+                validation = json.loads((analysis / 'validation.json').read_text())['thick']
+                self.assertTrue(manifest['activation_ready']['thick'])
+                self.assertEqual(validation['count'], 0)
+                self.assertEqual(validation['rejected_count'], 2 if has_validation else 0)
+                self.assertIsNone(validation['rmse_m_s'])
+
+                active = Path(root) / 'calibration.json'
+                setup_path = run / 'setup.json'
+                activate_analysis(analysis, active, setup_path=setup_path)
+                curve = load_bundle(active, load_setup(setup_path))['curves']['thick']
+                self.assertEqual(curve.speeds, (2, 3, 5, 7, 9))
+
     def test_reference_speed_variation_is_reported_without_rejecting_windows(self):
         for zero_mean, expected in ((1.0, True), (1.01, False)):
             with self.subTest(zero_mean=zero_mean), tempfile.TemporaryDirectory() as root:

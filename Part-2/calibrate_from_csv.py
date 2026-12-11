@@ -137,7 +137,7 @@ def analyse_run(run_dir, reference_path, settings=None):
     validation = validation_report(result['points'], curves)
     write_json(folder/'validation.json',validation)
     files={str(path.relative_to(folder)):provenance(path)['sha256'] for path in sorted(folder.rglob('*')) if path.is_file()}
-    ready={plate:plate in curves and validation[plate]['count']>0 for plate in ('thick',)}
+    ready={plate:plate in curves for plate in ('thick',)}
     coverage = {plate: [curve.speed_min, curve.speed_max] for plate, curve in curves.items()}
     uncovered = []
     policy = setup['calibration_ranges']
@@ -185,7 +185,7 @@ def analyse_validation_run(run_dir, reference_path, model_path, settings=None):
 def activate_analysis(analysis_dir,current_model_path,setup_path=SETUP_PATH):
     folder=Path(analysis_dir);manifest=json.loads((folder/'analysis.json').read_text())
     if manifest.get('schema_version')!=FORMAT_VERSION:raise ValueError('Unsupported analysis; rerun CSV analysis.')
-    if not any(manifest.get('activation_ready',{}).values()):raise ValueError('No plate curve has independent validation.')
+    if not any(manifest.get('activation_ready',{}).values()):raise ValueError('No plate curve is available to activate.')
     setup=load_setup(setup_path)
     if manifest.get('calibration_ranges') != setup['calibration_ranges']:
         raise ValueError('Calibration range changed. Record a new calibration run.')
@@ -208,7 +208,7 @@ def activate_analysis(analysis_dir,current_model_path,setup_path=SETUP_PATH):
     candidate['zero_evidence'] = {plate: evidence for plate, evidence in candidate['zero_evidence'].items()
                                   if plate in candidate['curves']}
     if not candidate['curves']:
-        raise ValueError('No validated plate curve in the candidate bundle.')
+        raise ValueError('No fitted plate curve in the candidate bundle.')
     if changed_profile:
         candidate['plate_ids'] = setup['plate_ids']
         candidate['curves'] = {plate: replace(curve, calibration_profile_id=setup['plate_ids'][plate])
@@ -272,10 +272,13 @@ def main():
         gaps = ', '.join(f'{low:g}–{high:g}' for low, high in manifest['uncovered_mps'])
         print(f'Gaps in measured calibration coverage: {gaps} m/s.')
     if not any(manifest['activation_ready'].values()):
-        print('Candidate archived but cannot activate without usable independent validation.')
+        print('No plate curve could be fitted from the accepted calibration windows.')
         return folder
     print('Confirm the same plate, hinge, and physical markers are installed and the camera view is comparable.')
-    print('Review the validation results against your required accuracy.')
+    if report['thick']['count']:
+        print('Review the validation results against your required accuracy.')
+    else:
+        print('No usable independent validation. This curve is available for testing.')
     if input('Type yes to replace the active calibration; Enter keeps it unchanged: ').strip().lower() == 'yes':
         active = activate_analysis(folder, MODEL_PATH, setup_path=SETUP_PATH)
         if active['plate_ids'] != manifest['plate_ids']:

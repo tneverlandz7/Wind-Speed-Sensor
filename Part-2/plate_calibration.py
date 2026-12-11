@@ -74,18 +74,8 @@ def fit_plate_curve(plate, points, baseline, ranges):
     speed_steps=[b[1]-a[1] for a,b in zip(means,means[1:])]
     if not all(step>0 for step in angle_steps) or not (all(step>0 for step in speed_steps) or all(step<0 for step in speed_steps)):
         raise ValueError(f'{plate} signed angle must be a monotonic function of speed.')
-    validation=[p for p in points if p.get('plate')==plate and p.get('role')=='validation']
-    if not validation:raise ValueError(f'{plate} requires independent validation.')
     angles=tuple(a for a,_ in means);speeds=tuple(v for _,v in means)
-    curve=PlateCurve(plate,'',baseline,angles,speeds,min(speeds),max(speeds))
-    usable=0
-    for p in validation:
-        speed=finite(p.get('reference_speed_m_s'),'validation speed')
-        angle = finite(p.get('mean_angle_deg'), 'validation angle')
-        if ranges['overall_min_mps'] < speed <= ranges['overall_max_mps'] and curve.predict(angle, measured_only=True) is not None:
-            usable += 1
-    if not usable:raise ValueError(f'{plate} has no usable in-range validation window.')
-    return curve
+    return PlateCurve(plate,'',baseline,angles,speeds,min(speeds),max(speeds))
 
 
 def save_bundle(path,bundle):

@@ -238,8 +238,9 @@ for at least six seconds. Analysis trims half a second from each end and
 requires five usable seconds. `stop` closes the recording. **q** in the video
 retains completed data, and unfinished windows are excluded.
 
-Use at least three distinct positive reference speeds and an independent
-validation window. The zero sets the angle baseline. Record within the 0–10
+Use at least three distinct positive reference speeds for fitting. Record
+independent validation windows to check accuracy. The zero sets the angle
+baseline. Record within the 0–10
 m/s tunnel domain. The program interpolates squared speed between measured
 points and takes the square root to report m/s. For a curve that rises away
 from zero on one side, it uses the same relationship between zero and the
@@ -264,9 +265,9 @@ Enter the camera run folder and reference CSV path when prompted. The program
 archives copies of the inputs and creates an analysis folder with per-window
 results, exclusions, a thick plate timeline and a candidate v3 calibration
 bundle. Review the reported speed ranges, rejected windows, validation errors
-and coverage. Type **yes** only if the mounted sensor matches and the held-out
-validation is acceptable. Otherwise leave the candidate archived and adjust
-the experiment or setup before analysing again.
+and coverage. Type **yes** to activate the curve for a matching mounted sensor.
+If no validation window was usable, the program labels the curve available
+for testing and the validation report shows zero usable windows.
 
 Calibration and validation windows allow up to 2.5° of plate-angle standard
 deviation by default. The no-wind window requires plate-angle standard
