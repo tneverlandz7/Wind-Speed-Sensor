@@ -2,6 +2,7 @@ import csv
 from contextlib import nullcontext
 import io
 import json
+import math
 import sys
 from pathlib import Path
 import tempfile
@@ -141,6 +142,7 @@ class SensorSessionV2Tests(unittest.TestCase):
             self.assertEqual(kwargs.get('duration'), 2)
             return [next(angles)] * 10
 
+        published = []
         with (
             tempfile.TemporaryDirectory() as folder,
             patch('wind_sensor.time.monotonic', side_effect=count()),
@@ -151,12 +153,18 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('wind_sensor.cv2.destroyAllWindows'),
             patch('sensor_setup.capture_stable_angles', side_effect=zero_samples),
         ):
-            path = run_sensor(camera, setup, bundle, folder, fixed_references=True)
+            path = run_sensor(camera, setup, bundle, folder, fixed_references=True,
+                              publish_speed=published.append)
             with path.open(newline='') as stream:
                 rows = list(csv.DictReader(stream))
             saved = json.loads((path.parent / 'setup.json').read_text())
         speeds = [float(row['thick_wind_speed_m_s']) if row['thick_wind_speed_m_s'] else None for row in rows]
-        self.assertEqual(speeds, [None, None, 4.0, 4.0, 2.0])
+        self.assertEqual(speeds[:2], [None, None])
+        self.assertAlmostEqual(speeds[2], math.sqrt(24))
+        self.assertAlmostEqual(speeds[3], math.sqrt(24))
+        self.assertEqual(speeds[4], 2.0)
+        self.assertEqual([speed for speed in published if speed is not None], speeds[2:])
+        self.assertIsNone(published[-2])  # Pause output during the repeated zero check.
         self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -92)
         self.assertEqual(saved['zero_checks']['thick']['valid_count'], 10)
         self.assertTrue(saved['zero_checks']['thick']['quality_ok'])
@@ -307,7 +315,7 @@ class SensorSessionV2Tests(unittest.TestCase):
             with path.open(newline='') as stream:
                 sample = next(csv.DictReader(stream))
             self.assertEqual(sample['thick_source'], '')
-            self.assertEqual(float(sample['thick_wind_speed_m_s']), 5)
+            self.assertAlmostEqual(float(sample['thick_wind_speed_m_s']), math.sqrt(34))
 
     def test_one_live_session_emits_thick_plate_angle_and_exposure_time(self):
         camera=Camera()

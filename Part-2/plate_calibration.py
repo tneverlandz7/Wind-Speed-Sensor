@@ -19,17 +19,33 @@ class PlateCurve:
     speed_min: float
     speed_max: float
 
-    def predict(self, angle):
+    def zero_segment_endpoint(self):
+        """Return the first measured point on a one-sided response from zero."""
+        if self.angles[0] > 0 and self.speeds[0] < self.speeds[-1]:
+            return self.angles[0], self.speeds[0]
+        if self.angles[-1] < 0 and self.speeds[-1] < self.speeds[0]:
+            return self.angles[-1], self.speeds[-1]
+        return None
+
+    def predict(self, angle, *, measured_only=False):
         if angle is None:
             return None
         try: angle=float(angle)
         except (TypeError,ValueError,OverflowError): return None
-        if not math.isfinite(angle) or not self.angles[0] <= angle <= self.angles[-1]:return None
+        if not math.isfinite(angle):
+            return None
+        if not self.angles[0] <= angle <= self.angles[-1]:
+            endpoint = None if measured_only else self.zero_segment_endpoint()
+            if endpoint is None:
+                return None
+            first_angle, first_speed = endpoint
+            fraction = angle / first_angle
+            return first_speed * math.sqrt(fraction) if 0 <= fraction <= 1 else None
         i=bisect_left(self.angles,angle)
         if i<len(self.angles) and self.angles[i]==angle:return self.speeds[i]
         if i==0 or i==len(self.angles):return None
         t=(angle-self.angles[i-1])/(self.angles[i]-self.angles[i-1])
-        speed=self.speeds[i-1]+t*(self.speeds[i]-self.speeds[i-1])
+        speed = math.sqrt((1 - t) * self.speeds[i-1] ** 2 + t * self.speeds[i] ** 2)
         return speed if self.speed_min-1e-9<=speed<=self.speed_max+1e-9 else None
 
 
@@ -65,7 +81,9 @@ def fit_plate_curve(plate, points, baseline, ranges):
     usable=0
     for p in validation:
         speed=finite(p.get('reference_speed_m_s'),'validation speed')
-        if ranges['overall_min_mps'] < speed <= ranges['overall_max_mps'] and curve.predict(finite(p.get('mean_angle_deg'),'validation angle')) is not None:usable+=1
+        angle = finite(p.get('mean_angle_deg'), 'validation angle')
+        if ranges['overall_min_mps'] < speed <= ranges['overall_max_mps'] and curve.predict(angle, measured_only=True) is not None:
+            usable += 1
     if not usable:raise ValueError(f'{plate} has no usable in-range validation window.')
     return curve
 
@@ -125,6 +143,10 @@ def write_plate_plot(path, plate, points, curve):
               and p.get('mean_angle_deg') is not None and p.get('reference_speed_m_s') is not None]
     xs=list(curve.angles)+[float(p['mean_angle_deg']) for p in observed]
     ys=list(curve.speeds)+[float(p['reference_speed_m_s']) for p in observed]
+    zero_endpoint = curve.zero_segment_endpoint()
+    if zero_endpoint is not None:
+        xs.append(0)
+        ys.append(0)
     xmin,xmax=min(xs),max(xs); ymin,ymax=min(ys),max(ys)
     xpad=max((xmax-xmin)*.08,.5); ypad=max((ymax-ymin)*.08,.2)
     xmin-=xpad;xmax+=xpad;ymin=max(0,ymin-ypad);ymax+=ypad
@@ -147,8 +169,15 @@ def write_plate_plot(path, plate, points, curve):
     ET.SubElement(group,'line',x1=str(left),y1=str(top),x2=str(left),y2=str(bottom),stroke='#17212b')
     text((left+right)/2,525,'Signed angle from zero (degrees)',**{'text-anchor':'middle'})
     text(20,(top+bottom)/2,'Wind speed (m/s)',transform=f'rotate(-90 20 {(top+bottom)/2})',**{'text-anchor':'middle'})
-    ET.SubElement(group,'polyline',points=' '.join(f'{x(a):.2f},{y(s):.2f}' for a,s in zip(curve.angles,curve.speeds)),
+    angles = [a + (b - a) * step / 30 for a, b in zip(curve.angles, curve.angles[1:]) for step in range(30)]
+    angles.append(curve.angles[-1])
+    ET.SubElement(group,'polyline',points=' '.join(f'{x(a):.2f},{y(curve.predict(a)):.2f}' for a in angles),
                   fill='none',stroke=colour,**{'stroke-width':'2'})
+    if zero_endpoint is not None:
+        angle, speed = zero_endpoint
+        samples = [(angle * (step / 30) ** 2, speed * step / 30) for step in range(31)]
+        ET.SubElement(group, 'polyline', points=' '.join(f'{x(a):.2f},{y(s):.2f}' for a, s in samples),
+                      fill='none', stroke=colour, **{'stroke-width': '2', 'stroke-dasharray': '5 4'})
     for point in observed:
         role=point['role'];cx,cy=x(float(point['mean_angle_deg'])),y(float(point['reference_speed_m_s']))
         ET.SubElement(group,'circle',cx=str(cx),cy=str(cy),r='4',fill=colour if role=='calibration' else '#d56a12',

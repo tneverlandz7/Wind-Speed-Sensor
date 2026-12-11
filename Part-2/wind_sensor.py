@@ -1,5 +1,6 @@
 """Live single-plate wind sensor. Run on the Pi desktop: python wind_sensor.py."""
 
+from contextlib import nullcontext
 import csv
 import time
 
@@ -11,13 +12,15 @@ from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, write_js
 from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, angular_difference, apply_plate_models,
                             check_session_zero, new_run_folder, render_observation, start_camera)
 from sensor_setup import CaptureCancelled, acquire_run_alignment, capture_zero_evidence
+from sensor_serial import live_serial
 
 # Set False to measure without desktop drawing overhead; stop with Ctrl+C.
 SHOW_PREVIEW = True
+SERIAL_UNCERTAINTY_M_S = 0.5
 
 
 def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None,
-               fixed_references=False):
+               fixed_references=False, publish_speed=None):
     setup = dict(setup)
     curves = bundle['curves']
     zero_ready = {plate: check_session_zero(setup, bundle, curve) for plate, curve in curves.items()}
@@ -43,6 +46,8 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
             while True:
                 row, frame, result = session.read(baselines)
                 row = apply_plate_models(row, curves, zero_ready)
+                if publish_speed is not None:
+                    publish_speed(row['thick_wind_speed_m_s'])
                 writer.writerow(row)
                 count += 1
                 if count % 60 == 0:
@@ -69,6 +74,8 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                     if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) == 0:
                         break
                     if key == ord('z') and fixed_references and 'thick' in curves:
+                        if publish_speed is not None:
+                            publish_speed(None)
                         try:
                             evidence = capture_zero_evidence(camera, setup, session.config, 'thick',
                                                              fixed_references=True)
@@ -104,7 +111,7 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
     return path
 
 
-def main():
+def main(*, serial_enabled=True):
     setup = load_setup(SETUP_PATH)
     bundle = load_bundle(MODEL_PATH, setup, keep_compatible=True)
     if 'thick' not in bundle['curves']:
@@ -117,8 +124,10 @@ def main():
         try:
             start_camera(camera, setup)
             active = acquire_run_alignment(camera, setup, preview=SHOW_PREVIEW)
-            run_sensor(camera, active, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock(),
-                       fixed_references=True)
+            output = live_serial(SERIAL_UNCERTAINTY_M_S) if serial_enabled else nullcontext()
+            with output as publish_speed:
+                run_sensor(camera, active, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock(),
+                           fixed_references=True, publish_speed=publish_speed)
         finally:
             camera.stop()
             if SHOW_PREVIEW:

@@ -4,10 +4,8 @@ import argparse
 import threading
 import time
 
+from sensor_serial import RATE_HZ, encode_reading, open_port
 
-PORT = '/dev/ttyAMA0'
-BAUD = 115200
-RATE_HZ = 200
 SECONDS_PER_STEP = 5
 UNCERTAINTY_M_S = 0.5
 
@@ -18,7 +16,7 @@ def send_test_signal(port, stop):
     lines_per_step = RATE_HZ * SECONDS_PER_STEP
     line = 0
     for speed in range(11):
-        payload = f'{speed:.3f},{UNCERTAINTY_M_S:.3f}\n'.encode('ascii')
+        payload = encode_reading(speed, UNCERTAINTY_M_S)
         for _ in range(lines_per_step):
             if stop.is_set():
                 return
@@ -33,16 +31,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial-only', action='store_true', help='Run without the camera or calibration files.')
     args = parser.parse_args()
-    try:
-        import serial
-    except ImportError as error:
-        raise SystemExit('PySerial is required. Activate the Pi environment or install python3-serial.') from error
-
     if not args.serial_only:
         from wind_sensor import main as run_camera
 
     stop = threading.Event()
-    with serial.Serial(PORT, BAUD, write_timeout=1) as port:
+    with open_port() as port:
         if args.serial_only:
             send_test_signal(port, stop)
             return
@@ -50,7 +43,7 @@ def main():
         sender = threading.Thread(target=send_test_signal, args=(port, stop))
         sender.start()
         try:
-            run_camera()
+            run_camera(serial_enabled=False)
         finally:
             stop.set()
             sender.join()

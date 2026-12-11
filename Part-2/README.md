@@ -240,9 +240,12 @@ retains completed data, and unfinished windows are excluded.
 
 Use at least three distinct positive reference speeds and an independent
 validation window. The zero sets the angle baseline. Record within the 0–10
-m/s tunnel domain. The program reports the curve's measured coverage, which
-depends on how the plate responds. A curve starting at 5 m/s leaves speeds
-below its coverage blank.
+m/s tunnel domain. The program interpolates squared speed between measured
+points and takes the square root to report m/s. For a curve that rises away
+from zero on one side, it uses the same relationship between zero and the
+first measured point. The plot draws that estimated segment as a dashed
+line. The measured coverage and validation results refer to the measured
+speed range.
 
 The CSV timestamps from the Pi and the reference recorder are compared as
 recorded. This workflow assumes their clocks are aligned closely enough; it
@@ -293,8 +296,8 @@ Restart if the camera or sensor moves during a run.
 The preview and CSV report the thick plate's angle, deflection, `thick_*`
 fit diagnostics, and speed. For a curve calibrated on positive deflections,
 zero and negative deflections report 0 m/s once the zero check passes. A
-missing angle or failed zero check leaves speed blank. Positive angles outside
-the curve also leave speed blank. Press **q**
+missing angle or failed zero check leaves speed blank. Positive angles
+beyond the last calibrated angle also leave speed blank. Press **q**
 in the preview or **Ctrl+C** in the terminal to stop. Runs are saved under
 `sensor_runs/`.
 
@@ -308,6 +311,15 @@ record angles while waiting for matching zero evidence. `sensor_setup.json`
 remains the original geometry. If the viewing angle changed substantially,
 verify the curve with the reference sensor because the two fixed markers
 only establish position, image rotation and scale.
+
+## Send live readings to the Wind Tunnel Logger
+
+`wind_sensor.py` sends the latest valid camera-based speed over the Pi serial
+port at 200 lines per second. Each line is `speed,uncertainty`, with both
+values in m/s to three decimal places. The uncertainty is a temporary fixed
+value of `0.500`. The sender pauses during a zero check, when the speed is
+unavailable, or when the camera stops producing fresh readings. The terminal
+and CSV continue to work if the serial port is unavailable.
 
 ## Test the serial output
 

@@ -2,6 +2,7 @@ import sys,tempfile
 from pathlib import Path
 import unittest
 import json
+import math
 from dataclasses import replace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from plate_calibration import fit_plate_curve,save_bundle,load_bundle
@@ -23,11 +24,15 @@ class PlateCalibrationTests(unittest.TestCase):
                 result.append(dict(plate=plate,role='calibration',reference_speed_m_s=speed,mean_angle_deg=angle,std_angle_deg=.1,valid_fraction=1))
             result.append(dict(plate=plate,role='validation',reference_speed_m_s=rows[-1][0],mean_angle_deg=rows[-1][1],std_angle_deg=.1,valid_fraction=1))
         return result
-    def test_zero_is_a_baseline_without_a_fabricated_origin(self):
+    def test_zero_segment_and_measured_points_interpolate_in_squared_speed(self):
         policy={'overall_min_mps':0,'overall_max_mps':10}
-        curves={p:fit_plate_curve(p,[r for r in self.points() if r['plate']==p],baseline=20,ranges=policy) for p in ('thick',)}
-        self.assertIsNone(curves['thick'].predict(0))
-        self.assertAlmostEqual(curves['thick'].predict(6),7)
+        curve = fit_plate_curve('thick', self.points(), baseline=20, ranges=policy)
+        self.assertEqual(curve.predict(0), 0)
+        self.assertAlmostEqual(curve.predict(1.5), 5 / math.sqrt(2))
+        self.assertIsNone(curve.predict(1.5, measured_only=True))
+        self.assertAlmostEqual(curve.predict(4.5), math.sqrt(37))
+        self.assertEqual(curve.predict(6), 7)
+        self.assertIsNone(curve.predict(11))
     def test_signed_negative_deflection_curve_is_supported(self):
         policy={'overall_min_mps':0,'overall_max_mps':10}
         rows=[dict(role='calibration',reference_speed_m_s=0,mean_angle_deg=0,mean_raw_angle_deg=12,std_angle_deg=.1),
@@ -36,6 +41,8 @@ class PlateCalibrationTests(unittest.TestCase):
               dict(plate='thick',role='validation',reference_speed_m_s=2.5,mean_angle_deg=-6.5)]
         curve=fit_plate_curve('thick',rows,12,policy)
         self.assertEqual(curve.predict(-5),2)
+        self.assertAlmostEqual(curve.predict(-1), 1 / math.sqrt(2))
+        self.assertIsNone(curve.predict(-9))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'curve.json'
             setup = dict(setup_id='negative', plate_ids={'thick':'t'}, calibration_ranges=policy)

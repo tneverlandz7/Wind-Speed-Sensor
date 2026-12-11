@@ -1,3 +1,4 @@
+import math
 import sys
 from pathlib import Path
 import unittest
@@ -29,7 +30,7 @@ class ReferenceModelRuntimeTests(unittest.TestCase):
         self.assertIsNone(gated['thick_wind_speed_m_s'])
         negative_model = PlateCurve('thick', 'profile', 0., (-3., -2., -1.), (3., 2., 1.), 1., 3.)
         result = apply_plate_models(row, {'thick': negative_model}, {'thick': True})
-        self.assertAlmostEqual(result['thick_wind_speed_m_s'], 1.82)
+        self.assertAlmostEqual(result['thick_wind_speed_m_s'], math.sqrt(3.46))
 
     def test_newer_calibration_zero_replaces_old_failed_check(self):
         model = curve('thick', 0, 4)
@@ -65,7 +66,10 @@ class ReferenceModelRuntimeTests(unittest.TestCase):
             row = {'thick_status': status, 'thick_deflection_deg': angle}
             result = apply_plate_models(row, models, {'thick': zero_ready})
             self.assertEqual(result['thick_model_status'], expected)
-            self.assertEqual(result['thick_wind_speed_m_s'], 5.5 if expected == 'ok' else None)
+            if expected == 'ok':
+                self.assertAlmostEqual(result['thick_wind_speed_m_s'], math.sqrt(32.5))
+            else:
+                self.assertIsNone(result['thick_wind_speed_m_s'])
 
     def test_live_zero_accepts_a_steady_offset_up_to_five_degrees(self):
         model = curve('thick', 0, 4)

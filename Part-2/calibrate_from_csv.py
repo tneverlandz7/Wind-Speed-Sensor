@@ -53,7 +53,7 @@ def validation_report(points, curves):
         for point in points:
             if point.get('plate')!=plate or point.get('role')!='validation': continue
             speed=point['reference_speed_m_s']
-            predicted=None if curve is None else curve.predict(point['mean_angle_deg'])
+            predicted=None if curve is None else curve.predict(point['mean_angle_deg'], measured_only=True)
             if point.get('selected_plate')!=plate or predicted is None:
                 rejected+=1
                 continue
@@ -255,7 +255,7 @@ def main():
             print(f"  RMSE {result['rmse_m_s']:.3f} m/s; max error {result['max_abs_error_m_s']:.3f} m/s")
     if manifest['uncovered_mps']:
         gaps = ', '.join(f'{low:g}–{high:g}' for low, high in manifest['uncovered_mps'])
-        print(f'Gaps in eligible candidate curve coverage: {gaps} m/s.')
+        print(f'Gaps in measured calibration coverage: {gaps} m/s.')
     if not any(manifest['activation_ready'].values()):
         print('Candidate archived but cannot activate without usable independent validation.')
         return folder
