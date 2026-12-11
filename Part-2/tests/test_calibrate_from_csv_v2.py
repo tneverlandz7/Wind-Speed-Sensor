@@ -1,15 +1,22 @@
 import csv
+from copy import deepcopy
 import json
 import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import calibrate_from_csv
 from calibrate_from_csv import analyse_run, activate_analysis, analyse_validation_run
 from calibration_recording import sheet_identity
-from sensor_config import save_setup
+from marker_profiles import profiles_from_payload
+from plate_calibration import load_bundle
+from reference_config import build_assembly_profile, make_reference_setup
+from sensor_config import load_setup, save_setup
+from sensor_runtime import check_session_zero
 from test_reference_config import profile_fixture
 
 
@@ -300,6 +307,73 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             (run/'wrong_setup.json').write_text(json.dumps(setup))
             with self.assertRaises(ValueError):
                 activate_analysis(analysis,Path(root)/'wrong-active.json',setup_path=run/'wrong_setup.json')
+
+    def test_reanalysis_activates_for_a_relearned_setup_with_similar_marker_geometry(self):
+        with tempfile.TemporaryDirectory() as root:
+            run, reference = self.create_run(root)
+            recorded = load_setup(run / 'setup.json')
+            current = self.relearned_setup(recorded, green_radius_scale=1.03, red_area_scale=1.10)
+            setup_path = Path(root) / 'sensor_setup.json'
+            save_setup(setup_path, current)
+            active = Path(root) / 'calibration.json'
+            analysis = analyse_run(run, reference)
+            activate_analysis(analysis, active, setup_path=run / 'setup.json')
+            archived = (analysis / 'calibration.json').read_bytes()
+            setup_bytes = setup_path.read_bytes()
+            self.assertNotEqual(current['plate_ids'], recorded['plate_ids'])
+
+            with (
+                patch.object(calibrate_from_csv, 'MODEL_PATH', active),
+                patch.object(calibrate_from_csv, 'SETUP_PATH', setup_path),
+                patch('builtins.input', side_effect=[str(run), str(reference), '', '', 'yes']),
+            ):
+                new_analysis = calibrate_from_csv.main()
+
+            bundle = load_bundle(active, current)
+            original = load_bundle(analysis / 'calibration.json', recorded)
+            curve = bundle['curves']['thick']
+            self.assertEqual(curve.angles, original['curves']['thick'].angles)
+            self.assertEqual(curve.speeds, original['curves']['thick'].speeds)
+            self.assertEqual(curve.baseline_angle, original['curves']['thick'].baseline_angle)
+            self.assertFalse(check_session_zero(current, bundle, curve))
+            self.assertEqual((analysis / 'calibration.json').read_bytes(), archived)
+            self.assertEqual((new_analysis / 'calibration.json').read_bytes(), archived)
+            self.assertEqual(setup_path.read_bytes(), setup_bytes)
+
+    def test_reanalysis_keeps_old_curve_if_marker_geometry_changed(self):
+        with tempfile.TemporaryDirectory() as root:
+            run, reference = self.create_run(root)
+            recorded = load_setup(run / 'setup.json')
+            analysis = analyse_run(run, reference)
+            active = Path(root) / 'calibration.json'
+            activate_analysis(analysis, active, setup_path=run / 'setup.json')
+            previous = active.read_bytes()
+            for changes, marker in [({'green_radius_scale': 1.10}, 'green'),
+                                    ({'red_area_scale': 1.40}, 'red')]:
+                with self.subTest(marker=marker):
+                    current = self.relearned_setup(recorded, **changes)
+                    setup_path = Path(root) / 'sensor_setup.json'
+                    save_setup(setup_path, current)
+                    with self.assertRaisesRegex(ValueError, marker):
+                        activate_analysis(analysis, active, setup_path=setup_path)
+                    self.assertEqual(active.read_bytes(), previous)
+
+    @staticmethod
+    def relearned_setup(recorded, *, green_radius_scale=1, red_area_scale=1):
+        profile = recorded['profile']
+        shared = profile['shared']
+        controls = dict(recorded['controls'], ExposureTime=1500)
+        profiles = profiles_from_payload(profile['roles'], controls)
+        template = deepcopy(profile['plates']['thick']['template'])
+        template['radius_ratio'] *= green_radius_scale
+        for corner in template['corners']:
+            corner[0] += template['radius_ratio'] - profile['plates']['thick']['template']['radius_ratio']
+        fixed_areas = dict(shared['fixed_area_ratios'])
+        fixed_areas['red'] *= red_area_scale
+        new_profile = build_assembly_profile(profiles, {'thick': template}, fixed_areas,
+                                             camera=dict(shared['camera'], controls=controls))
+        geometry = dict(recorded['session_geometry'], yellow=[116, 160], red=[116, 22], roi_corners=None)
+        return make_reference_setup(new_profile, geometry)
 
     def test_missing_selected_plate_never_falls_back_to_the_other_plate(self):
         with tempfile.TemporaryDirectory() as root:

@@ -12,6 +12,7 @@ from plate_calibration import fit_plate_curve, save_bundle, load_bundle, write_p
 from calibration_report import write_timeline
 from calibration_timing import RecordedTimestampAlignment
 from reference_calibration import AnalysisSettings, provenance, read_capture, summarise_windows
+from reference_config import validate_calibration_transfer
 from sensor_config import MODEL_PATH, SETUP_PATH, load_setup, write_json
 from sensor_io import FORMAT_VERSION, fingerprint
 from sensor_runtime import new_run_folder
@@ -186,19 +187,33 @@ def activate_analysis(analysis_dir,current_model_path,setup_path=SETUP_PATH):
     if manifest.get('schema_version')!=FORMAT_VERSION:raise ValueError('Unsupported analysis; rerun CSV analysis.')
     if not any(manifest.get('activation_ready',{}).values()):raise ValueError('No plate curve has independent validation.')
     setup=load_setup(setup_path)
-    if manifest.get('plate_ids')!=setup['plate_ids'] or manifest.get('calibration_ranges')!=setup['calibration_ranges']:
-        raise ValueError('Analysis assembly/range policy changed; analyse again.')
+    if manifest.get('calibration_ranges') != setup['calibration_ranges']:
+        raise ValueError('Calibration range changed. Record a new calibration run.')
     for rel,digest in manifest['files'].items():
         path=folder/rel
         if not path.resolve().is_relative_to(folder.resolve()) or provenance(path)['sha256']!=digest:
             raise ValueError(f'Analysis file changed: {rel}')
-    candidate=load_bundle(folder/'calibration.json',setup)
+    changed_profile = manifest.get('plate_ids') != setup['plate_ids']
+    source_setup = setup
+    if changed_profile:
+        if 'inputs/setup.json' not in manifest['files']:
+            raise ValueError('Missing verified setup snapshot. Rerun CSV analysis on the original recording.')
+        source_setup = load_setup(folder / 'inputs' / 'setup.json')
+        if source_setup['plate_ids'] != manifest.get('plate_ids'):
+            raise ValueError('Recorded setup disagrees with the analysis. Rerun CSV analysis.')
+        validate_calibration_transfer(source_setup, setup)
+    candidate=load_bundle(folder/'calibration.json',source_setup)
     candidate['curves'] = {plate: curve for plate, curve in candidate['curves'].items()
                            if manifest['activation_ready'].get(plate)}
     candidate['zero_evidence'] = {plate: evidence for plate, evidence in candidate['zero_evidence'].items()
                                   if plate in candidate['curves']}
     if not candidate['curves']:
         raise ValueError('No validated plate curve in the candidate bundle.')
+    if changed_profile:
+        candidate['plate_ids'] = setup['plate_ids']
+        candidate['curves'] = {plate: replace(curve, calibration_profile_id=setup['plate_ids'][plate])
+                               for plate, curve in candidate['curves'].items()}
+        candidate['zero_evidence'] = {}
     destination=Path(current_model_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.with_name(f'.{destination.name}.lock').open('a') as lock:
@@ -259,9 +274,12 @@ def main():
     if not any(manifest['activation_ready'].values()):
         print('Candidate archived but cannot activate without usable independent validation.')
         return folder
-    print('Confirm the mounted sheet matches this calibration and judge validation against your required accuracy.')
+    print('Confirm the same plate, hinge, and physical markers are installed and the camera view is comparable.')
+    print('Review the validation results against your required accuracy.')
     if input('Type yes to replace the active calibration; Enter keeps it unchanged: ').strip().lower() == 'yes':
-        activate_analysis(folder, MODEL_PATH)
+        active = activate_analysis(folder, MODEL_PATH, setup_path=SETUP_PATH)
+        if active['plate_ids'] != manifest['plate_ids']:
+            print('Matched the recorded marker geometry to the current setup. Check the zero before measuring.')
         print(f'Activated {MODEL_PATH}. Run python wind_sensor.py on the Pi.')
     else:
         print('Candidate retained in the analysis folder. Active calibration unchanged.')

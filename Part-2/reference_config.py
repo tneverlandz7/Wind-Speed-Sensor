@@ -3,7 +3,7 @@ from copy import deepcopy
 import math
 
 from camera_config import FRAME_SIZE, SENSOR_MODE, frame_duration_us
-from marker_profiles import PLATE_ROLES
+from marker_profiles import DISPLAY_COLOURS, PLATE_ROLES
 from sensor_io import FORMAT_VERSION, finite, fingerprint
 
 
@@ -65,6 +65,29 @@ def plate_calibration_id(profile, plate_key):
     measured_geometry={key:plate[key] for key in ('plate','marker_role','colour','template')}
     return fingerprint(dict(shared_id=profile['shared']['shared_id'], plate=measured_geometry,
                             role_settings=profile.get('roles',{}).get(role,profile['plates'][plate_key]['colour'])))
+
+
+def validate_calibration_transfer(recorded_setup, current_setup):
+    """Check size and placement of the markers relative to the fixed reference span."""
+    recorded, current = recorded_setup['profile'], current_setup['profile']
+    if recorded['shared']['physical_assembly'] != current['shared']['physical_assembly']:
+        raise ValueError('Plate dimensions changed. Record a new calibration run.')
+
+    recorded_fixed = recorded['shared']['fixed_area_ratios']
+    current_fixed = current['shared']['fixed_area_ratios']
+    recorded_green = recorded['plates']['thick']['template']
+    current_green = current['plates']['thick']['template']
+    comparisons = [
+        ('green marker distance from the pivot', recorded_green['radius_ratio'], current_green['radius_ratio'], .05),
+        ('green marker area', recorded_green['area_ratio'], current_green['area_ratio'], .25),
+    ]
+    for role in ('yellow', 'red'):
+        comparisons.append((f'{DISPLAY_COLOURS[role]} marker area', recorded_fixed[role], current_fixed[role], .25))
+    for label, previous, installed, tolerance in comparisons:
+        previous, installed = finite(previous, label), finite(installed, label)
+        if previous <= 0 or not previous * (1 - tolerance) <= installed <= previous * (1 + tolerance):
+            raise ValueError(f'Setup differs in {label} relative to the orange–red span '
+                             f'(allowed change {tolerance:.0%}). Record a new calibration run if the hardware moved.')
 
 
 def roi_to_reference(roi, yellow_xy, red_xy):
