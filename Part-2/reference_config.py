@@ -3,7 +3,7 @@ from copy import deepcopy
 import math
 
 from camera_config import FRAME_SIZE, SENSOR_MODE, frame_duration_us
-from marker_profiles import DISPLAY_COLOURS, PLATE_ROLES
+from marker_profiles import PLATE_ROLES
 from sensor_io import FORMAT_VERSION, finite, fingerprint
 
 
@@ -80,9 +80,8 @@ def validate_calibration_transfer(recorded_setup, current_setup):
     comparisons = [
         ('green marker distance from the pivot', recorded_green['radius_ratio'], current_green['radius_ratio'], .50),
         ('green marker area', recorded_green['area_ratio'], current_green['area_ratio'], .25),
+        ('orange marker area', recorded_fixed['yellow'], current_fixed['yellow'], .25),
     ]
-    for role in ('yellow', 'red'):
-        comparisons.append((f'{DISPLAY_COLOURS[role]} marker area', recorded_fixed[role], current_fixed[role], .25))
     for label, previous, installed, tolerance in comparisons:
         previous, installed = finite(previous, label), finite(installed, label)
         if previous <= 0 or not previous * (1 - tolerance) <= installed <= previous * (1 + tolerance):

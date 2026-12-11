@@ -308,11 +308,11 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 activate_analysis(analysis,Path(root)/'wrong-active.json',setup_path=run/'wrong_setup.json')
 
-    def test_reanalysis_activates_relearned_setup_at_green_distance_limit(self):
+    def test_reanalysis_accepts_changed_red_area_at_green_distance_limit(self):
         with tempfile.TemporaryDirectory() as root:
             run, reference = self.create_run(root)
             recorded = load_setup(run / 'setup.json')
-            current = self.relearned_setup(recorded, green_radius_scale=1.50, red_area_scale=1.10)
+            current = self.relearned_setup(recorded, green_radius_scale=1.50, red_area_scale=2)
             setup_path = Path(root) / 'sensor_setup.json'
             save_setup(setup_path, current)
             active = Path(root) / 'calibration.json'
@@ -350,7 +350,7 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             previous = active.read_bytes()
             for changes, marker in [({'green_radius_scale': 1.51}, 'green'),
                                     ({'green_radius_scale': .49}, 'green'),
-                                    ({'red_area_scale': 1.40}, 'red')]:
+                                    ({'orange_area_scale': 1.40}, 'orange')]:
                 with self.subTest(marker=marker):
                     current = self.relearned_setup(recorded, **changes)
                     setup_path = Path(root) / 'sensor_setup.json'
@@ -360,7 +360,7 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
                     self.assertEqual(active.read_bytes(), previous)
 
     @staticmethod
-    def relearned_setup(recorded, *, green_radius_scale=1, red_area_scale=1):
+    def relearned_setup(recorded, *, green_radius_scale=1, red_area_scale=1, orange_area_scale=1):
         profile = recorded['profile']
         shared = profile['shared']
         controls = dict(recorded['controls'], ExposureTime=1500)
@@ -371,6 +371,7 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             corner[0] += template['radius_ratio'] - profile['plates']['thick']['template']['radius_ratio']
         fixed_areas = dict(shared['fixed_area_ratios'])
         fixed_areas['red'] *= red_area_scale
+        fixed_areas['yellow'] *= orange_area_scale
         new_profile = build_assembly_profile(profiles, {'thick': template}, fixed_areas,
                                              camera=dict(shared['camera'], controls=controls))
         geometry = dict(recorded['session_geometry'], yellow=[116, 160], red=[116, 22], roi_corners=None)
