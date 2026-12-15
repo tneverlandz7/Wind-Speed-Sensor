@@ -5,6 +5,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+MIN_REFERENCE_SPAN_PX = 20
+RECOMMENDED_REFERENCE_SPAN_PX = 50
+MIN_GREEN_RADIUS_PX = 20
+# A transverse one-pixel shift corresponds to one degree at this radius.
+RECOMMENDED_GREEN_RADIUS_PX = 1 / math.tan(math.radians(1))
+
 
 @dataclass
 class MarkerFit:

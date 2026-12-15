@@ -28,10 +28,10 @@ class BoundingTests(unittest.TestCase):
                 self.assertEqual(obs.reference_angle_deg, -90)
                 self.assertIsNone(obs.candidate_box)
 
-    def test_radius_limits_and_no_stale_or_fallback_angle(self):
-        for x in (196, 244):
+    def test_radius_only_ranks_and_no_stale_or_fallback_angle(self):
+        for x in (195, 196, 244, 245):
             self.assertTrue(self.observe((x, 160)).valid)
-        for boxes in [(), ((195, 160),), ((245, 160),), ((299, 160),)]:
+        for boxes in [(), ((299, 160),)]:
             obs = self.observe(*boxes)
             self.assertFalse(obs.valid)
             self.assertIsNone(obs.reference_angle_deg)
@@ -72,3 +72,56 @@ class BoundingTests(unittest.TestCase):
         self.assertEqual(fractions['thick_box_fraction'], .5)
         self.assertEqual(fractions['thick_full_fraction'], .25)
         self.assertEqual(len(fractions), 6)
+
+    def test_short_reference_alignment(self):
+        from wind.startup import capture_reference_alignment
+        from wind.assembly import roi_to_reference, project_reference_roi
+
+        for span in (19, 20, 49, 50):
+            refs = dict(yellow=(100, 160), red=(100, 160-span))
+            sample = (refs, dict(yellow=.1, red=.1))
+            with self.subTest(span=span), patch('builtins.print') as log, patch(
+                'wind.startup.capture_stable_angles', return_value=[sample]*60
+            ):
+                def align():
+                    return capture_reference_alignment(None, self.cfg.profiles, (320, 300), preview=False)
+                if span < 20:
+                    with self.assertRaises(ValueError):
+                        align()
+                    continue
+                self.assertEqual(align()[0], refs)
+                self.assertEqual(log.call_count, int(span < 50))
+                points = refs['yellow'], refs['red']
+                corners = roi_to_reference(self.cfg.roi, *points)
+                project_reference_roi(corners, *points, (320, 300))
+                self.cfg.alignment = refs
+                self.assertTrue(self.observe((220, 160)).valid)
+
+    def test_reference_masks_at_minimum_separation(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from wind.startup import fixed_centres_from_masks
+
+        def detect(span):
+            masks = {}
+            for role, x in [('yellow', 10), ('red', 10 + span)]:
+                mask = np.zeros((40, 60), dtype=np.uint8)
+                mask[8:13, x-2:x+3] = 255
+                masks[role] = (None, mask)
+            settings = {role: SimpleNamespace(min_area=5) for role in masks}
+            return fixed_centres_from_masks(masks, settings, (0, 0, 60, 40))
+
+        with self.assertRaisesRegex(ValueError, '20 pixels'):
+            detect(19)
+        self.assertEqual(detect(20)[0]['red'], (30, 10))
+
+    def test_short_green_radius_warns_once_for_selected_marker_only(self):
+        with patch('builtins.print') as log:
+            self.assertEqual(self.observe((119, 160)).status, 'too close to pivot')
+            self.assertTrue(self.observe((158, 160)).valid)
+            self.assertEqual(self.observe((130, 160), (220, 160)).centre, (220, 160))
+            log.assert_not_called()
+            for radius in (57, 20, 20):
+                self.assertTrue(self.observe((100 + radius, 160)).valid)
+            log.assert_called_once()
+            self.assertIn('WARNING', log.call_args.args[0])

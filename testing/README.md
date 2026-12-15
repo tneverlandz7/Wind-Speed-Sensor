@@ -167,8 +167,9 @@ python sensor_setup.py
    gain if necessary. Press **Enter** once locked and settled. Setup saves the
    actual values separately in `sensor_setup.json`. HSV, minimum area,
    cleanup and gap closing stay as tuned.
-2. Keep the orange pivot and red reference unobstructed and at least 50 native
-   pixels apart for two seconds. The existing check requires at least 30 stable
+2. Keep the orange pivot and red reference unobstructed and at least 20 native
+   pixels apart for two seconds. Below 50 pixels you get a warning.
+   The existing check requires at least 30 stable
    frames and 75% of sampled frames. On failure use the terminal to retry
    with **Enter** or return to framing with **B**.
 3. Press **Enter** without dragging for full frame. Alternatively drag a crop
@@ -203,10 +204,13 @@ in red, a white line between the fixed markers, and the crop boundary.
 The default `bounding` method uses the midpoint of the visible green box
 from colour tuning through setup, zero checks, recording and live speed.
 Template capture still learns the full tape geometry once. Tracking uses the
-saved colour and cleanup settings, crop and minimum area. It accepts a
-radius within ±20% of the learned radius scaled to the orange–red distance.
-It rejects crop contact, excessive one-pixel angular error, saved sweep
-violations and ties in the area and radius ranking.
+saved colour and cleanup settings, crop and minimum area. Radius helps rank green candidates
+without a percentage cutoff. Orange and red must be at least 20 pixels
+apart. Alignment warns below 50 pixels because angular accuracy may suffer.
+Green must be at least 20 pixels from orange. Below about 57.3 pixels,
+tracking warns once per session and continues if the minimum is met.
+It rejects crop contact, saved sweep violations and ties in the area and radius ranking.
+The optional rectangle tracker retains its stricter one-degree limit to reject partial occlusions.
 
 A solid green box and line indicate acceptance. Rejected frames have a
 blank angle. Keep the whole tape visible since partial obstruction can

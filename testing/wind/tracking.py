@@ -8,7 +8,10 @@ import numpy as np
 
 from .bounding_marker import fit_bounding_marker
 from .colour_processing import colour_masks
-from .geometry import box_centre, reference_angle, wrap
+from .geometry import (
+    MIN_GREEN_RADIUS_PX, MIN_REFERENCE_SPAN_PX, RECOMMENDED_GREEN_RADIUS_PX,
+    box_centre, reference_angle, wrap,
+)
 from .marker_profiles import DISPLAY_COLOURS, PLATE_ROLES, ROLES
 from .rectangular_marker import fit_rectangular_marker
 
@@ -22,6 +25,7 @@ class ReferenceTrackingConfig:
     templates: dict
     alignment: dict | None = None
     fixed_area_ratios: dict = field(default_factory=dict)
+    warned_short_radius: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if (
@@ -62,7 +66,7 @@ class AssemblyObservation:
 def reference_geometry(yellow_xy, red_xy, marker_xy):
     span = math.dist(yellow_xy, red_xy)
     radius = math.dist(yellow_xy, marker_xy)
-    if span < 50 or radius < 20:
+    if span < MIN_REFERENCE_SPAN_PX or radius < MIN_GREEN_RADIUS_PX:
         raise ValueError('Degenerate reference geometry.')
     return dict(
         reference_angle_deg=reference_angle(yellow_xy, red_xy, marker_xy),
@@ -104,7 +108,7 @@ def _candidate_observation(box, pivot, red, template, roi):
     if bx <= x or by <= y or bx + bw >= x + w or by + bh >= y + h:
         return None
     centre = box_centre(box)
-    if math.degrees(math.atan2(1, math.dist(centre, pivot))) > 1:
+    if math.dist(centre, pivot) < RECOMMENDED_GREEN_RADIUS_PX:
         return None
     angle = reference_angle(pivot, red, centre)
     low, high = template.get('sweep_deg', (-180.0, 180.0))
@@ -170,7 +174,7 @@ def detect_reference_markers(frame, config, *, use_visible_candidate=False, fixe
     span = None
     if error is None:
         span = math.dist(refs['yellow']['centre'], refs['red']['centre'])
-        if span < 50:
+        if span < MIN_REFERENCE_SPAN_PX:
             error = 'reference span too small'
         elif not fixed_references:
             for role in ('yellow', 'red'):
@@ -213,5 +217,13 @@ def detect_reference_markers(frame, config, *, use_visible_candidate=False, fixe
                 masks[role], raw_masks[role], pivot, span, template, min_area=min_area
             )
             observation = _candidate_observation(box, pivot, red, template, config.roi) or observation
+        if observation.valid and not config.warned_short_radius:
+            radius = math.dist(observation.centre, pivot)
+            if radius < RECOMMENDED_GREEN_RADIUS_PX:
+                print(
+                    f'WARNING  Orange and green are {radius:.1f} pixels apart. '
+                    'A one-pixel shift can change the angle by over 1 degree. Tracking continues.'
+                )
+                config.warned_short_radius = True
         plates[plate] = observation
     return AssemblyObservation(error or 'ok', refs, masks, raw_masks, plates, span)

@@ -4,9 +4,7 @@ import math
 
 import cv2
 
-from .geometry import MarkerFit, box_centre, reference_angle, wrap
-
-RADIUS_TOLERANCE = 0.20
+from .geometry import MIN_GREEN_RADIUS_PX, MarkerFit, box_centre, reference_angle, wrap
 
 
 def fit_bounding_marker(mask, pivot, red, template, roi, min_area):
@@ -32,13 +30,10 @@ def fit_bounding_marker(mask, pivot, red, template, roi, min_area):
             continue
         centre = box_centre(box)
         radius = math.dist(centre, pivot)
-        if math.degrees(math.atan2(1, radius)) > 1:
+        if radius < MIN_GREEN_RADIUS_PX:
             rejection = 'too close to pivot'
             continue
         error = abs(radius - expected_radius)
-        if error > RADIUS_TOLERANCE * expected_radius + 1e-9:
-            rejection = 'outside radius tolerance'
-            continue
         angle = reference_angle(pivot, red, centre)
         if not low <= mid + wrap(angle - mid) <= high:
             rejection = 'outside sweep'

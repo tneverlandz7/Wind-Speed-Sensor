@@ -4,6 +4,7 @@ import math
 from copy import deepcopy
 
 from .camera_config import FRAME_SIZE, SENSOR_MODE, frame_duration_us
+from .geometry import MIN_REFERENCE_SPAN_PX
 from .marker_profiles import PLATE_ROLES
 from .sensor_io import FORMAT_VERSION, fingerprint, finite
 
@@ -125,7 +126,7 @@ def roi_to_reference(roi, yellow_xy, red_xy):
     yellow, red = _xy(yellow_xy, 'yellow'), _xy(red_xy, 'red')
     delta = [red[0] - yellow[0], red[1] - yellow[1]]
     span = math.hypot(*delta)
-    if span < 50:
+    if span < MIN_REFERENCE_SPAN_PX:
         raise ValueError('Fixed references are too close to define the crop frame.')
     ux, uy = delta[0] / span, delta[1] / span
     return [
@@ -143,7 +144,7 @@ def project_reference_roi(corners, yellow_xy, red_xy, frame_size):
     yellow, red = _xy(yellow_xy, 'yellow'), _xy(red_xy, 'red')
     dx, dy = red[0] - yellow[0], red[1] - yellow[1]
     span = math.hypot(dx, dy)
-    if span < 50:
+    if span < MIN_REFERENCE_SPAN_PX:
         raise ValueError('Fixed references are too close to project the crop.')
     ux, uy = dx / span, dy / span
     points = []

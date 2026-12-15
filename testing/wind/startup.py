@@ -11,6 +11,7 @@ from .calibration_stats import summarise_observations
 from .camera_config import camera_controls_from_metadata, capture_frame, lock_current_controls
 from .colour_controls import LiveColourControls, bar, camera_limits, controls_applied
 from .colour_processing import colour_masks
+from .geometry import MIN_REFERENCE_SPAN_PX, RECOMMENDED_REFERENCE_SPAN_PX
 from .marker_profiles import DISPLAY_COLOURS, MARKER_COLOURS_BGR
 from .preview import highlight_colour_matches, render_observation
 from .sensor_config import tracking_config
@@ -139,8 +140,8 @@ def fixed_centres_from_masks(masks, settings, roi):
         found[role] = (m['m10'] / m['m00'] + x, m['m01'] / m['m00'] + y)
         areas[role] = float(m['m00'])
     span = math.dist(found['yellow'], found['red'])
-    if span < 50:
-        raise ValueError('Orange pivot and red reference must be at least 50 pixels apart.')
+    if span < MIN_REFERENCE_SPAN_PX:
+        raise ValueError(f'Orange pivot and red reference must be at least {MIN_REFERENCE_SPAN_PX} pixels apart.')
     return found, {role: area / (span * span) for role, area in areas.items()}
 
 
@@ -209,8 +210,13 @@ def capture_reference_alignment(
         )
     ]
     stats = angle_statistics(angles, len(samples), min_valid_fraction=MARKER_MIN_VALID_FRACTION)
-    if span < 50 or not stats['quality_ok']:
+    if span < MIN_REFERENCE_SPAN_PX or not stats['quality_ok']:
         raise ValueError(error)
+    if span < RECOMMENDED_REFERENCE_SPAN_PX:
+        print(
+            f'WARNING  Orange and red are only {span:.1f} pixels apart. '
+            f'Aim for at least {RECOMMENDED_REFERENCE_SPAN_PX} pixels for better angular accuracy.'
+        )
     for role, expected in (expected_areas or {}).items():
         if not 0.75 <= ratios[role] / expected <= 1.25:
             message = f'{DISPLAY_COLOURS[role]} reference area changed. Check marker and camera view.'

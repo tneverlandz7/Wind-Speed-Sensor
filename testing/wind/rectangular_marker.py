@@ -10,7 +10,7 @@ from functools import cache, lru_cache
 import cv2
 import numpy as np
 
-from .geometry import MarkerFit, reference_angle, wrap
+from .geometry import MIN_GREEN_RADIUS_PX, MIN_REFERENCE_SPAN_PX, MarkerFit, reference_angle, wrap
 
 TEMPLATE_MIN_RECTANGLE_FILL = 0.80
 VISIBLE_BOX_MIN_FILL = 0.80
@@ -62,8 +62,8 @@ def learn_marker_template(full_mask, pivot_xy, red_xy):
             )
     y, r, centre = np.array(pivot_xy, float), np.array(red_xy, float), np.array(rect[0], float)
     span, radius = np.linalg.norm(r - y), np.linalg.norm(centre - y)
-    if span < 50 or radius < 20:
-        raise ValueError('Reference span must be >=50px and marker radius >=20px.')
+    if span < MIN_REFERENCE_SPAN_PX or radius < MIN_GREEN_RADIUS_PX:
+        raise ValueError(f'Reference span must be >={MIN_REFERENCE_SPAN_PX}px and marker radius >={MIN_GREEN_RADIUS_PX}px.')
     radial = (centre - y) / radius
     basis = np.column_stack((radial, (-radial[1], radial[0])))
     corners = (cv2.boxPoints(rect).astype(float) - y) @ basis / span
@@ -145,13 +145,12 @@ def fit_rectangular_marker(raw_mask, processed_mask, pivot_xy, red_xy, template,
     max_residual = limits.get('max_residual_px', 2.0)
     y, r = np.asarray(pivot_xy, float), np.asarray(red_xy, float)
     span = np.linalg.norm(r - y)
-    if span < 50:
+    if span < MIN_REFERENCE_SPAN_PX:
         return MarkerFit(status='reference too close')
     radius = span * template['radius_ratio']
-    if radius < 20:
+    if radius < MIN_GREEN_RADIUS_PX:
         return MarkerFit(status='marker radius too small')
-    # A single raster pixel can shift the apparent angle by more than the
-    # qualification budget at this radius, even on a full-looking silhouette.
+    # The optional rectangle fit needs this precision to reject shallow occlusions.
     if math.degrees(math.atan2(1, radius)) > 1:
         return MarkerFit(status='marker radius too small for 1 degree')
     if not np.any(processed_mask):
