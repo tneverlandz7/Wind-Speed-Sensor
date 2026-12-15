@@ -346,8 +346,23 @@ python wind_sensor.py
 Start with saved controls. Press **Enter** once they settle, or use **A** for
 automatic exposure and white balance, wait for the image to settle, press
 **L** to lock and then **Enter**. An alignment failure offers Enter to
-retry, B for camera controls or Q to quit. The measurement folder stores
-the session settings. The original setup and activated curve stay unchanged.
+retry, B for camera controls or Q to quit. The run snapshot includes the
+locked camera controls. The original setup and activated curve stay unchanged.
+
+**Run-only colour controls** start from sensor_setup.json. Select **1** green,
+**2** orange or **3** red. Tune HSV limits, minimum area, cleanup and gap
+closing while watching the selected mask and all candidate boxes. The
+minimum area filter applies to boxes. Use **[** and **]** for ten-pixel area
+steps or **-** and **+** for single steps. **R** restores only the selected
+colour. Press **Enter** to use the current settings. They survive retries,
+including **B**, and apply to alignment, green tracking and manual zero
+checks. Colour edits are never saved, even to the run snapshot. The next
+session starts from the saved setup.
+
+Orange and red are detected again at startup. A stable reference whose
+area differs by over 25% from the saved area after scaling produces a
+warning in wind_sensor.py. Missing, ambiguous or unstable references still
+block alignment. Colour edits alone do not require a new resting zero.
 
 Orange and red are aligned once, then only green is tracked. Restart after
 moving the camera or pillar. If the setup lacks matching zero evidence,

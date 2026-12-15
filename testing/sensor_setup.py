@@ -17,6 +17,7 @@ from camera_config import (
     require_frame_period,
 )
 from colour_processing import colour_masks
+from live_colours import LiveColourControls
 from colour_test import bar, camera_limits, controls_applied
 from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, tracking_config
 from marker_profiles import DISPLAY_COLOURS, MARKER_COLOURS_BGR, PLATE_ROLES, load_marker_profiles
@@ -336,7 +337,8 @@ def _fixed_centres_from_masks(masks, settings, roi):
     return found, {role: area / (span * span) for role, area in areas.items()}
 
 
-def capture_reference_alignment(camera, profiles, frame_size, *, preview=True, expected_areas=None):
+def capture_reference_alignment(camera, profiles, frame_size, *, preview=True, expected_areas=None,
+                                warn_area_change=False):
     """Acquire complete fixed references from a stable full-frame batch."""
     full_roi = (0, 0, *frame_size)
     settings = profiles.roles
@@ -399,36 +401,45 @@ def capture_reference_alignment(camera, profiles, frame_size, *, preview=True, e
         raise ValueError(error)
     for role, expected in (expected_areas or {}).items():
         if not 0.75 <= ratios[role] / expected <= 1.25:
-            raise ValueError(f'{DISPLAY_COLOURS[role]} reference area changed. Check marker and camera view.')
+            message = f'{DISPLAY_COLOURS[role]} reference area changed. Check marker and camera view.'
+            if not warn_area_change:
+                raise ValueError(message)
+            print(f'WARNING  {message} Continuing with stable references.')
     return refs, ratios
 
 
-def acquire_run_alignment(camera, setup, *, preview):
+def acquire_run_alignment(camera, setup, *, preview, run_profiles=None):
     config = tracking_config(setup)
     frame_size = setup['profile']['shared']['camera']['frame_size']
     print('Checking orange and red references. Keep the camera still.')
     centres, _ = capture_reference_alignment(
-        camera, config.profiles, frame_size, preview=preview, expected_areas=config.fixed_area_ratios
+        camera, run_profiles if run_profiles is not None else config.profiles, frame_size,
+        preview=preview, expected_areas=config.fixed_area_ratios, warn_area_change=run_profiles is not None,
     )
     active = realign_reference_setup(setup, centres)
     print(f"Reference alignment {'verified' if active is setup else 'updated for this run'}.")
     return active
 
 
-def prepare_run(camera, setup, preview):
+def prepare_run(camera, setup, preview, *, run_profiles=None):
+    """Only live measurement supplies a private copy of the colour profiles."""
+    live = {} if run_profiles is None else {'run_profiles': run_profiles}
     if not preview:
-        return acquire_run_alignment(camera, setup, preview=False)
+        return acquire_run_alignment(camera, setup, preview=False, **live)
     profiles = tracking_config(setup).profiles
     controls = setup['controls']
     while True:
-        controls = adjust_camera(camera, profiles, controls)
+        if run_profiles is None:
+            controls = adjust_camera(camera, profiles, controls)
+        else:
+            controls = adjust_camera(camera, run_profiles, controls, saved_roles=profiles.roles)
         profile = relock_profile(setup['profile'], controls)
         active = make_reference_setup(profile, setup['session_geometry'])
         if setup['setup_id'] == active['setup_id']:
             active = setup
         while True:
             try:
-                return acquire_run_alignment(camera, active, preview=True)
+                return acquire_run_alignment(camera, active, preview=True, **live)
             except ValueError as error:
                 print(error)
                 key = input('Enter retry alignment | B camera controls | Q quit: ').strip().lower()
@@ -438,9 +449,13 @@ def prepare_run(camera, setup, preview):
                     break
 
 
-def adjust_camera(camera, profiles, saved, ui=cv2):
+def adjust_camera(camera, profiles, saved, ui=cv2, *, saved_roles=None):
     """Framing only. Never edit the colour settings file."""
     window = '1/5 Camera | A auto | L lock | Enter continue | Q quit'
+    colours = None
+    if saved_roles is not None:
+        window = 'Live camera | A auto | L lock | Enter continue | Q quit'
+        colours = LiveColourControls(ui, profiles, saved_roles)
     sliders = 'Exposure and gain'
     labels = ('Exposure us', 'Gain x10')
     limits = camera_limits(camera)
@@ -475,6 +490,8 @@ def adjust_camera(camera, profiles, saved, ui=cv2):
             saved = dict(saved, **changes)
             settle = now + 1
             manual = current
+        if colours:
+            colours.read()
         roi = (0, 0, *frame.shape[1::-1])
         masks = _setup_masks(frame, profiles.roles, profiles.roles, roi)
         view = _render_setup_preview(frame, masks, profiles.roles, roi)
@@ -486,8 +503,13 @@ def adjust_camera(camera, profiles, saved, ui=cv2):
         ready = saved and now >= settle and controls_applied(saved, metadata)
         mode = 'LOCKED' if ready else ('Settling' if saved else 'AUTO - press L to lock')
         info = f"{mode} | Exposure {metadata.get('ExposureTime','?')} us | Gain {metadata.get('AnalogueGain','?')} | WB {'locked' if saved else 'auto'}"
-        ui.imshow(window, np.vstack((view, bar(666, '    '.join(labels_now)), bar(666, info))))
+        panels = [view, bar(666, '    '.join(labels_now)), bar(666, info)]
+        if colours:
+            panels.append(colours.show(masks))
+        ui.imshow(window, np.vstack(panels))
         key = ui.waitKey(25) & 255
+        if colours:
+            colours.handle(key)
         if key in (27, ord('q'), ord('Q')):
             raise CaptureCancelled
         if key in (ord('a'), ord('A')):

@@ -9,7 +9,7 @@ import cv2
 
 from calibration_timing import FrameEpochClock
 from plate_calibration import load_bundle, save_bundle
-from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, write_json
+from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, tracking_config, write_json
 from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, angular_difference, apply_plate_models,
                             check_session_zero, new_run_folder, render_observation, start_camera)
 from sensor_setup import CaptureCancelled, prepare_run, capture_zero_evidence
@@ -99,7 +99,7 @@ class LiveOutput:
 
 
 def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None,
-               fixed_references=False, publish_speed=None):
+               fixed_references=False, publish_speed=None, run_profiles=None):
     setup = dict(setup)
     output = LiveOutput(publish_speed)
     curves = bundle['curves']
@@ -110,6 +110,9 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
     save_bundle(folder / 'calibration.json', bundle)
     path = folder / 'readings.csv'
     session = SensorSession(camera, setup, epoch_clock=epoch_clock, fixed_references=fixed_references)
+    if run_profiles is not None:
+        # Keep the serialised setup and its zero/plate identities unchanged.
+        session.config.profiles = run_profiles
     print(f'Logging to {path}')
     print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['session_geometry']['roi']}")
     print('Reporting the green thick plate. Unavailable angles show no speed.')
@@ -231,13 +234,14 @@ def main(*, serial_enabled=True):
     with Picamera2() as camera:
         try:
             start_camera(camera, setup)
-            active = prepare_run(camera, setup, preview=SHOW_PREVIEW)
+            run_profiles = tracking_config(setup).profiles
+            active = prepare_run(camera, setup, preview=SHOW_PREVIEW, run_profiles=run_profiles)
             output = nullcontext()
             if serial_enabled:
                 output = live_serial(SERIAL_UNCERTAINTY_M_S, interpolation_delay_s=SERIAL_INTERPOLATION_DELAY_S)
             with output as publish_speed:
                 run_sensor(camera, active, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock(),
-                           fixed_references=True, publish_speed=publish_speed)
+                           fixed_references=True, publish_speed=publish_speed, run_profiles=run_profiles)
         except CaptureCancelled:
             print('Startup cancelled.')
         finally:

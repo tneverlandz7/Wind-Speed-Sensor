@@ -48,7 +48,9 @@ class StartupTests(unittest.TestCase):
             camera.__enter__ = Mock(return_value=camera)
             camera.__exit__ = Mock(return_value=False)
             live.main(serial_enabled=False)
-            prep.assert_called_once_with(camera, setup, preview=True)
+            profiles = run.call_args.kwargs['run_profiles']
+            prep.assert_called_once_with(camera, setup, preview=True, run_profiles=profiles)
+            self.assertIsNotNone(profiles)
             self.assertTrue(run.call_args.kwargs['fixed_references'])
             camera.stop.assert_called_once()
 
