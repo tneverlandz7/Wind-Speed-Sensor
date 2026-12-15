@@ -1,0 +1,437 @@
+# Part 2 — camera wind sensor
+
+The camera tracks the **green** marker on one **70 × 60 × 3 mm** acrylic plate.
+The **orange** hinge marker and **red** backplate reference define the angle
+reference. The measured deflection is converted to wind speed by the curve
+fitted from the tunnel reference CSV.
+
+## Programs
+
+| File | Purpose |
+| --- | --- |
+| `camera_test.py` | Check the camera and view its live image. |
+| `colour_test.py` | Tune the green, orange and red colour profiles. |
+| `sensor_setup.py` | Learn the green marker shape, choose the crop, and verify the references. |
+| `calibrate.py` | Record timestamped camera observations and mark zero, calibration and validation windows. |
+| `calibrate_from_csv.py` | Import the reference sensor CSV, fit and validate the thick plate curve, and optionally activate it. |
+| `wind_sensor.py` | Measure the thick plate using its calibration curve and save a CSV log. |
+| `marker_profiles.py`, `reference_config.py`, `reference_tracking.py`, `rectangular_marker.py`, `plate_calibration.py` | Shared colour, geometry, detection and model code. |
+
+The camera programs show live video. Calibration recording and measurement
+save detections and timestamps as CSV and JSON.
+
+## Raspberry Pi preparation
+
+Run these commands in a terminal on the Raspberry Pi. The live camera windows
+need a Pi desktop session.
+
+```bash
+sudo apt update
+sudo apt install -y git python3-venv python3-picamera2 python3-opencv python3-numpy
+cd ~
+git clone https://github.com/tneverlandz7/Wind-Speed-Sensor.git
+python3 -m venv ~/comp0219 --system-site-packages
+source ~/comp0219/bin/activate
+cd ~/Wind-Speed-Sensor/Part-2
+```
+
+If the repository or environment already exists, skip its creation. To update
+an existing clone, run `git pull` from `~/Wind-Speed-Sensor`, then return to
+`Part-2`. Keep the environment active while running the programs. The apt
+packages supply Picamera2, OpenCV (`cv2`) and NumPy; do not install these three
+with pip on the Pi.
+
+Check the camera connection with `rpicam-hello --list-cameras`. Stop any other
+camera program before starting a Part-2 script; only one program can use the
+camera at a time.
+
+```bash
+python camera_test.py
+```
+
+The camera configuration requests the HQ camera’s 1332 × 990, 10-bit mode at
+120 frames/s. This is the capture target, not a guarantee that every frame will
+be processed or displayed. `camera_test.py` reports the camera modes and shows
+a live preview; click the preview and press **q** to quit.
+
+### Try reducing light flicker
+
+For a first comparison, run the tuner without saving. Hold the plate still
+under the same lamp and start the trial from the Pi terminal:
+
+```bash
+export WIND_SENSOR_FLICKER_50HZ=1
+python colour_test.py
+```
+
+This lowers the camera target to **80 fps** to leave room for a **10,000 µs**
+exposure. With a supported camera driver, auto exposure also requests flicker
+avoidance for that 10 ms lighting cycle. If the image still pulses, press
+**l** and set **Exposure us** to **10000**. Check the actual exposure printed
+in the preview, whether the colour mask stays steady, and whether the tape
+blurs when the plate moves.
+
+If this helps and you want to use it, save tuning with **s**, then run setup
+and calibration with the same environment variable set. The saved setup
+checks the frame period before recording or measuring. Use
+`unset WIND_SENSOR_FLICKER_50HZ` to return to the 120 fps mode. If you switch
+modes after saving tuning, save tuning again in the selected mode before setup.
+
+To try a longer exposure, start the tuner at **40 fps**:
+
+```bash
+WIND_SENSOR_LONG_EXPOSURE=1 python colour_test.py
+```
+
+Press **l** in the preview, set **Exposure us** to **20000**, and check the
+actual exposure shown on screen. Check the mask while moving the plate too,
+since the longer exposure can blur the marker. To save and use this mode,
+run with `export WIND_SENSOR_LONG_EXPOSURE=1` in the terminal you use for
+tuning, setup, calibration and measurement. Save tuning after the exposure
+settles, then rerun setup and calibration with the new camera settings.
+`unset WIND_SENSOR_LONG_EXPOSURE` returns to the previous frame-rate selection.
+
+## 1. Tune all three colours
+
+With the intended lighting and camera position, run:
+
+```bash
+python colour_test.py
+```
+
+The tuner restores compatible camera settings with exposure and white balance locked.
+When the frame period changes, it retains the colours and starts in automatic mode.
+Press **A** for automatic exposure and white balance, then **L** to lock them
+after the image settles. Adjust exposure and gain while locked. Check actual
+values in the preview and move the plate to check for blur.
+
+| Key | Action in the preview |
+|---|---|
+| 1 / 2 / 3 | Tune green plate, orange pivot or red pillar tape |
+| C | Click inside the tape in the original panel. Enter applies the suggested HSV range and Esc cancels |
+| M / F | Switch between raw and processed masks or toggle magenta raw outlines |
+| [ / ] | Decrease or increase minimum area by 10 square pixels |
+| - / + | Decrease or increase minimum area by one square pixel |
+| R / U | Reset this colour with Enter or restore its last saved settings |
+| 4 | Check all three bounding boxes, candidate counts and contour areas. Return to a single colour to edit HSV |
+| H / P | Show shortcuts or save a diagnostic snapshot in colour_snapshots |
+| S / Q | Save all three profiles or quit. Press Q twice to discard edits |
+
+A lower hue above the upper hue wraps through red. Sampling uses the central
+80% of HSV values in a 9 by 9 pixel patch with margins of 5 hue units and
+30 saturation and value units. Fine-tune under tunnel lighting.
+
+Use **Gap close** (0–20 native pixels of radius) to join fragments. Start at
+zero and raise it just until the processed mask shows one connected region
+and the candidate count is one. **Cleanup** removes small specks. Coloured
+boxes mark processed regions passing minimum area. Geometry checks follow in
+sensor_setup.py. The green marker should stay visible through the full swing.
+
+**S** writes the actual camera values and all colour profiles to
+`colour_settings.json`, including when auto is active. Setup locks these
+values. Wait for manual changes to settle before saving. Older tuning opens
+with defaults. The internal `yellow` field still means orange.
+
+## 2. Create or repeat the sensor setup
+
+```bash
+python sensor_setup.py
+```
+
+1. Check the tape in the framing window. The camera starts with the saved
+   controls from `colour_settings.json`. Use **A** for automatic exposure and
+   white balance after repositioning, then **L** to lock. Adjust exposure or
+   gain if necessary. Press **Enter** once locked and settled. Setup saves the
+   actual values separately in `sensor_setup.json`. HSV, minimum area,
+   cleanup and gap closing stay as tuned.
+2. Keep the orange pivot and red reference unobstructed and at least 50 native
+   pixels apart for two seconds. The existing check requires at least 30 stable
+   frames and 75% of sampled frames. On failure use the terminal to retry
+   with **Enter** or return to framing with **B**.
+3. Press **Enter** without dragging for full frame. Alternatively drag a crop
+   around both fixed markers and the complete rightward swing, then press
+   **Enter**. Use **R** to reuse a compatible projected crop when offered.
+4. In the terminal press **Enter** to reuse a compatible template or **R**
+   to relearn it. For a fresh capture, expose the complete green rectangle,
+   hold it still and press **Enter**. The two-second capture requires at least
+   30 stable frames and a 75% pass rate. Retry if needed.
+5. Check the orange centre is on the hinge axis. Move the plate and inspect
+   tracking. Optionally press **Z** at rest for a temporary displayed zero.
+   **S** saves and **Q** cancels. New setups have no manual sweep limits.
+   Previously saved setups still honour their original limits until replaced.
+
+Reusing a verified template after changing only camera controls keeps the
+active calibration curve. The complete setup ID includes the current controls
+and alignment. When a new zero check is needed, turn off airflow and press
+**Enter** at the terminal prompt, or type **skip** and check later with **Z**
+in wind_sensor.py. The preview zero never counts as this check.
+
+The setup verification view draws colour matches in magenta, the accepted plate marker and
+its hinge line in green, the shared pivot in orange, the fixed reference
+in red, a white line between the fixed markers, and the crop boundary.
+
+### Green marker tracking
+
+The default `bounding` method uses the midpoint of the visible green box
+from colour tuning through setup, zero checks, recording and live speed.
+Template capture still learns the full tape geometry once. Tracking uses the
+saved colour and cleanup settings, crop and minimum area. It accepts a
+radius within ±20% of the learned radius scaled to the orange–red distance.
+It rejects crop contact, excessive one-pixel angular error, saved sweep
+violations and ties in the area and radius ranking.
+
+A solid green box and line indicate acceptance. Rejected frames have a
+blank angle. Keep the whole tape visible since partial obstruction can
+shift the midpoint. Recheck zero and a known speed after switching methods.
+Stored zero evidence and calibration IDs do not distinguish detector modes.
+
+New accepted rows use `thick_source=bounding`. The existing
+`thick_box_fraction` summary counts both `box` and `bounding`. Offline
+calibration reads the original angles in each recording.
+
+For the original rectangle fits and dashed candidate fallback, change
+`TRACKING_METHOD` in `reference_tracking.py` to `'rectangle'` and restart.
+See the [Stage 2C plan](docs/superpowers/plans/2026-12-15-bounding.md).
+
+## 3. Record camera data and mark windows
+
+Start saving the reference wind sensor’s CSV on the separate laptop. Copy that
+CSV onto the Pi after the experiment. Run the camera recording on the Pi:
+
+```bash
+python calibrate.py
+```
+
+Compare the Pi clock with the laptop. Press **Enter** when the saved camera
+settings look good and have settled. For different lighting, use **A** for
+automatic exposure and white balance, **L** to lock, adjust gain or exposure
+if needed, then **Enter**. Colour thresholds and cleanup stay fixed. Setup
+automatically locates orange and red and realigns the crop. If alignment
+fails, retry with **Enter** or type **B** in the terminal to return to framing.
+Camera adjustments and alignment are saved only in the recording's `setup.json`.
+
+Keep the camera fixed after alignment. The recorder tracks green against the
+locked orange and red positions and logs every processed frame, including
+transitions and invalid detections. Enter commands in the **Pi terminal**.
+
+```text
+zero
+end
+cal 2
+end
+cal 4
+end
+cal 6
+end
+val 3
+end
+status
+stop
+```
+
+Turn off airflow for `zero`. Allow the plate to settle before marking steady
+windows. Names like `4` are labels. Actual reference speeds come from CSV
+analysis. Repeating `cal 4` or `val 4` generates unique names such as `4_2`.
+All commands store the target `thick` automatically. The original
+`beginzero thick NAME`, `begincal thick NAME` and `beginval thick NAME`
+commands still work with unique names.
+
+- `end` saves the window immediately, regardless of duration or stability.
+- `cancel` removes the active marker only. Raw measurements remain available.
+- `status` lists saved and active windows. Use `help` for the full command list.
+- `stop` finishes the run. Use `end` first to include the last window.
+  **Q** in the preview or Ctrl+C retains completed data and marks the run
+  interrupted. Unfinished windows have a blank end and are excluded at analysis.
+
+The live mean and population standard deviation describe valid **reference
+angles** in the whole marked interval, including its start and excluding its
+end. They are display-only. Stage 4 defaults trim 0.5 seconds at each end
+and recommend five usable seconds. Allow at least six seconds when recording.
+The resting zero requires the full usable duration.
+
+Use at least three distinct positive reference speeds for fitting. Record
+independent validation windows to check accuracy. The zero sets the angle
+baseline. Record within the 0–10
+m/s tunnel domain. The program interpolates squared speed between measured
+points and takes the square root to report m/s. For a curve that rises away
+from zero on one side, it uses the same relationship between zero and the
+first measured point. The plot draws that estimated segment as a dashed
+line. The measured coverage and validation results refer to the measured
+speed range.
+
+The CSV timestamps from the Pi and the reference recorder are compared as
+recorded. This workflow assumes their clocks are aligned closely enough; it
+does not use SSH or shift timestamps. Keep the Pi and reference CSV from the
+same experiment, and do not reset either recorder’s clock during it.
+
+## 4. Fit, inspect and activate calibration
+
+Copy the reference CSV onto the Pi and run:
+
+```bash
+python calibrate_from_csv.py
+```
+
+Enter the run folder and reference CSV from the same experiment. Press
+**Enter** at the settings prompt to use defaults and at the saved model
+prompt to fit a new curve. The program archives copies of the inputs.
+
+### Review the windows
+
+Check the trimmed durations, reference means and standard deviations,
+signed deflections, angle standard deviations and valid frame percentages.
+Enter a window ID to switch an accepted CAL window to VAL or vice versa.
+The table refreshes after each change. Enter the same ID again to undo.
+Zero and excluded windows stay fixed. Press **Enter** to finish review.
+
+For example, if ID 2 is cal_4 and ID 5 is val_3, entering **2**, then **5**,
+then **Enter** uses the 3 m/s measurement for fitting and checks the 4 m/s
+measurement against the curve. Names remain unchanged. Use the role column
+to identify the final assignment. The original windows.csv stays intact.
+Treat validation after retrospective changes as exploratory. Use a fresh
+validation run for an independent accuracy check.
+
+Short CAL and VAL windows or angle standard deviation above 2.5° produce
+warnings and remain included if the other checks pass. Reference speed
+variation above the larger of 0.1 m/s and 5% of the absolute mean also
+produces a warning. Defaults require at least 30 valid frames, 90% validity
+and gaps no larger than one second. Zero still requires angle standard
+deviation at most 1° and mean reference speed within ±1 m/s.
+
+### Inspect and activate
+
+Review **review.txt** for final assignments, warnings, exclusions and errors.
+The analysis folder also contains windows_summary.csv, timeline.svg and,
+after successful fitting, thick_calibration.svg and calibration.json.
+Only validation points with both speed and deflection inside measured
+coverage contribute to RMSE, bias and maximum absolute error. Predictions
+on the dashed segment from rest are listed separately as low-speed estimates.
+Signed error equals prediction minus reference. The percentage is absolute.
+
+At the activation prompt use **Y** to replace the active model or **N** to
+keep it unchanged. Both choices preserve the analysis. Lowercase works too.
+Blank or invalid answers repeat the question. A curve without usable
+measured-range validation remains available for testing.
+
+The active model contains one thick plate curve. If rerunning `sensor_setup.py`
+changes the plate calibration ID while the physical assembly stays the same, rerun
+`calibrate_from_csv.py` with the original camera run and reference CSV. When
+you type **Y**, the fitter compares the recorded and current marker geometry
+using the orange-to-red span as the scale. It accepts changes of up to 50% in
+green-to-pivot distance and changes of up to 25% in the orange and green marker
+areas after normalizing by that span. The red marker supplies the reference
+direction. The active curve then uses the new profile. Check
+the zero in `wind_sensor.py` with the fan off before taking readings. A
+substantially changed camera viewpoint or physical assembly needs a new
+calibration run.
+
+To check an existing calibration, make a new recording with only `val NAME`
+windows. In `calibrate_from_csv.py`, enter the saved calibration JSON at the
+validation-only prompt. The report uses the archived curves and leaves the active
+calibration file untouched.
+
+## 5. Measure wind speed
+
+```bash
+python wind_sensor.py
+```
+
+### Camera and zero
+
+Start with saved controls. Press **Enter** once they settle, or use **A** for
+automatic exposure and white balance, wait for the image to settle, press
+**L** to lock and then **Enter**. An alignment failure offers Enter to
+retry, B for camera controls or Q to quit. The measurement folder stores
+the session settings. The original setup and activated curve stay unchanged.
+
+Orange and red are aligned once, then only green is tracked. Restart after
+moving the camera or pillar. If the setup lacks matching zero evidence,
+stop the airflow, wait for the plate to settle and press **Z** in the preview.
+This also works mid-run. A two-second check needs at least 10 valid frames,
+90% validity, angular SD at most 1° and a resting angle within 5° of the
+calibration zero. A failed or cancelled check suspends speed until a new
+check passes. With SHOW_PREVIEW disabled, saved controls and automatic
+alignment still apply. Use the preview to obtain a required zero.
+
+### Live readings and recording
+
+For a positive-deflection curve, nonpositive deflection gives zero. The
+segment from rest to the first measured point is estimated. Beyond the
+high-speed endpoint, Stage 5 reports **10.000 m/s** with a capped status.
+Raw deflections remain in readings.csv. A cap reports the operating limit
+and cannot establish the actual speed above the curve. Use a calibration
+that reaches close to 10 m/s. A curve ending earlier will jump to 10 just
+past its last point. Offline validation retains the fitted limits.
+
+Press **Q**, close the preview or press **Ctrl+C** to stop. Each new
+measurement folder contains setup.json, calibration.json, readings.csv
+and performance.json. The latter tracks camera rate, detection counts,
+measurement states, estimated skipped frames, processing and age
+percentiles, tracking gaps and serial statistics. Camera throughput
+excludes deliberate zero checks. Serial effective Hz includes waiting
+time, including startup and deliberate pauses. Held writes include
+repeated values when the interpolation buffer runs out of newer samples.
+
+## Send live readings to the Wind Tunnel Logger
+
+The sender targets 200 lines/s at 115200 baud on /dev/ttyAMA0.
+Each line is `speed,uncertainty` in m/s with three decimals. **0.500 m/s
+is a placeholder** until further validation. Use Logger 1.1.0 or newer.
+
+Linear interpolation uses exposure timestamps mapped to monotonic time
+on the Pi. The provisional delay is 200 ms. A zero delay selects
+repeat-latest mode. The logger timestamps arrivals, so consider delay
+when comparing transitions. Check the logger's received rate independently
+of local writes. Compare 200, 100, 50 and 25 ms with preview on and off
+using fresh Pi measurements before selecting a smaller delay.
+
+If the green marker disappears, the sender repeats the last valid speed
+while rejected frames keep arriving. After 250 ms the preview warns about
+stale speed. No marker means blank camera speed in the CSV. Recovery
+restarts interpolation with fresh observations. No initial valid speed
+means no transmission. Zero checks clear the buffer. A stalled camera
+expires normal interpolated output after 300 ms without a result, or
+held and repeat-latest output after one second without a result. Serial
+failure leaves camera recording available.
+
+## Test the serial output
+
+Run `python serial_test.py` on the Pi to keep the normal camera preview and
+measurement CSV while the laptop receives a synthetic speed from 0 to 10 m/s.
+Each speed lasts five seconds, with a fixed 0.500 m/s uncertainty. The serial
+test sends one 55-second sequence. Use `python serial_test.py --serial-only`
+to test the cable without starting the camera or loading calibration files.
+
+The script uses PySerial (`python3-serial` on Raspberry Pi OS) and sends
+200 lines per second through `/dev/ttyAMA0` at 115200 baud. Use Wind Tunnel
+Logger 1.1.0 or newer for the two-column format. See the
+[course serial cable guide](https://github.com/Dkaka/COMP0219_Tutorials/tree/main/pi_serial_cable#4-data-format-for-the-demonstration).
+
+## Saved and generated files
+
+Tuning, the active setup and the active calibration are local Pi files
+ignored by Git. Recordings and snapshots under `sensor_runs/` can be tracked.
+The single-plate workflow uses version 3 artifacts.
+Start with new tuning, setup, and calibration for this assembly. Keep earlier
+runs and their reference CSVs as historical records.
+
+The Python tests run on a development computer without a camera:
+
+```bash
+python3 -m unittest discover -s Part-2/tests -q
+python3 -m compileall -q Part-2
+```
+
+## Pi and wind tunnel acceptance
+
+1. Measure the actual marker dimensions. Check that the camera views the
+   plate sweep from the side and that the shared pivot stays valid throughout.
+2. Compare the detected centre and angle with independently known positions
+   for fully visible, split and partly covered markers. Use 2 native pixels
+   and 1 degree as initial test tolerances. Check that ambiguous, hidden and
+   crop-clipped markers give no reading.
+3. Confirm the no-wind check and repeat it after moving the camera. Check
+   that the speed is blank if the new alignment has no passing zero.
+4. Compare held-out reference speed errors at low and high tunnel speeds.
+   Measure actual coverage and count full, split, partial, quadrilateral and
+   missing detections, along with processing rate and skipped frames.

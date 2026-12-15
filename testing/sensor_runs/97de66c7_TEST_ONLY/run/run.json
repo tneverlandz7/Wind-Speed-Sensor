@@ -1,0 +1,41 @@
+{
+  "schema_version": 3,
+  "run_id": "synthetic-smoke-test-97de66c7",
+  "state": "complete",
+  "setup_id": "7a98e71c2fa72af8f24f085e6ea06005cea2de48822df4b0e5e9e26107ba1810",
+  "sheet": {
+    "name": "thick plate",
+    "plates": {
+      "thick": [
+        70,
+        60,
+        3
+      ]
+    }
+  },
+  "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+  "calibration_ranges": {
+    "overall_min_mps": 0.0,
+    "overall_max_mps": 10.0
+  },
+  "pi_boot_id": "cfbb6c7e-6f97-451c-8158-82c933e09b65",
+  "pi_hostname": "raspberrypi",
+  "timing_method": "First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch",
+  "clock_anchor": {
+    "epoch_ns": 1796944148309262742,
+    "boot_ns": 3027590351921,
+    "offset_ns": 1796941120718910821,
+    "uncertainty_s": 1.9815e-06
+  },
+  "started_epoch_s": 1796944148.280552,
+  "sample_count": 1782,
+  "last_frame_epoch_s": 1796944423.996507,
+  "first_frame_epoch_s": 1796944148.280552,
+  "ended_epoch_s": 1796944424.205077,
+  "final_clock_anchor": {
+    "epoch_ns": 1796944424205077085,
+    "boot_ns": 3303486165161,
+    "offset_ns": 1796941120718911924,
+    "uncertainty_s": 4.355e-07
+  }
+}
