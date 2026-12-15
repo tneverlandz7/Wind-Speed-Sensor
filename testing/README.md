@@ -166,7 +166,12 @@ and alignment. When a new zero check is needed, turn off airflow and press
 **Enter** at the terminal prompt, or type **skip** and check later with **Z**
 in wind_sensor.py. The preview zero never counts as this check.
 
-The setup verification view draws colour matches in magenta, the accepted plate marker and
+The final setup preview locks the aligned orange and red coordinates and
+tracks only green, just like recording and live measurement. If the camera
+or pillar moves, repeat alignment. The optional saved zero check still
+verifies both references.
+
+The setup verification view draws green mask matches in magenta, the accepted plate marker and
 its hinge line in green, the shared pivot in orange, the fixed reference
 in red, a white line between the fixed markers, and the crop boundary.
 

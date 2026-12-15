@@ -588,7 +588,9 @@ def verify_setup(camera, setup, previous):
     zero = None
     while True:
         frame, _ = capture_frame(camera)
-        observation = detect_reference_markers(frame, config)
+        observation = detect_reference_markers(
+            frame, config, fixed_references=True, use_visible_candidate=True
+        )
         obs = observation.plates['thick']
         angle = obs.reference_angle_deg if obs.valid else None
         row = dict(
@@ -599,9 +601,8 @@ def verify_setup(camera, setup, previous):
                 angular_difference(angle, zero) if angle is not None and zero is not None else None
             ),
         )
-        view = render_observation(
-            frame, observation, setup, row, 'Z preview zero (optional) | S save | Q cancel'
-        )
+        message = 'Z preview zero (optional) | S save | Q cancel'
+        view = render_observation(frame, observation, setup, row, message)
         cv2.imshow('5/5 Verify green plate', view)
         key = cv2.waitKey(30) & 255
         if key in (ord('z'), ord('Z')):

@@ -282,7 +282,8 @@ def render_observation(frame, result, setup, row, message='', *, live=None):
     for obs in result.plates.values():
         if not obs.valid and obs.fit and obs.fit.box_rejection:
             lines.append(obs.fit.box_rejection)
-    for i,text in enumerate(lines):cv2.putText(heading,text[:125],(8,22+i*25),cv2.FONT_HERSHEY_SIMPLEX,.5,(255,255,255),1,cv2.LINE_AA)
+    for i, text in enumerate(lines):
+        cv2.putText(heading, text[:125], (8, 22+i*25), cv2.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 255), 1, cv2.LINE_AA)
     if live is not None:
         state, serial, uncertainty = live
         green, amber, red = (90, 232, 120), (50, 194, 255), (80, 80, 255)
