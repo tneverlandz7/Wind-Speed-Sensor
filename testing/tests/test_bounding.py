@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from test_reference_tracking import assembly, templates, MarkerProfiles
-import reference_tracking as tracking
+from wind import tracking as tracking
 
 
 class BoundingTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class BoundingTests(unittest.TestCase):
         self.assertFalse(self.observe((220, 160)).valid)
 
     def test_tuning_and_template_use_midpoint_on_asymmetric_marker(self):
-        from colour_processing import analyse_colour, overlay_candidates
+        from wind.colour_processing import analyse_colour, overlay_candidates
         import sensor_setup
         frame = assembly()
         frame[150:157, 200:211] = 0
@@ -62,11 +62,11 @@ class BoundingTests(unittest.TestCase):
             self.assertAlmostEqual(sample[0], -90.)
             return [sample] * 35
 
-        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+        with patch('wind.startup.capture_stable_angles', side_effect=batch):
             sensor_setup.capture_template(None, profiles, 'green', self.cfg.roi, self.cfg.alignment)
 
     def test_box_summary_preserves_header(self):
-        from reference_calibration import source_fractions
+        from wind.window_analysis import source_fractions
         rows = [dict(sources={'thick': s}) for s in ('bounding', 'box', None, 'full')]
         fractions = source_fractions(rows, 'thick')
         self.assertEqual(fractions['thick_box_fraction'], .5)

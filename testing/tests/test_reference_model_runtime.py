@@ -4,8 +4,8 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from plate_calibration import PlateCurve
-from sensor_runtime import apply_plate_models, check_session_zero
+from wind.plate_calibration import PlateCurve
+from wind.sensor_runtime import apply_plate_models, check_session_zero
 
 
 def curve(plate, low, high):

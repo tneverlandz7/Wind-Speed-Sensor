@@ -1,20 +1,29 @@
 """Live single-plate wind sensor. Run on the Pi desktop: python wind_sensor.py."""
 
-from collections import Counter
-from contextlib import nullcontext
 import csv
 import time
+from collections import Counter
+from contextlib import nullcontext
 
 import cv2
 
-from calibration_timing import FrameEpochClock
-from plate_calibration import load_bundle, save_bundle
-from sensor_config import SETUP_PATH, MODEL_PATH, RUNS_DIR, load_setup, tracking_config, write_json
-from sensor_runtime import (CSV_FIELDS, MODEL_FIELDS, WINDOW, SensorSession, angular_difference, apply_plate_models,
-                            check_session_zero, new_run_folder, render_observation, start_camera)
-from sensor_setup import CaptureCancelled, prepare_run, capture_zero_evidence
-from sensor_serial import LiveSender, live_serial
-from live_performance import Performance, frame_time, region, performance_line
+from wind.calibration_timing import FrameEpochClock
+from wind.geometry import angular_difference
+from wind.live_performance import Performance, frame_time, performance_line, region
+from wind.plate_calibration import load_bundle, save_bundle
+from wind.preview import WINDOW, render_observation
+from wind.sensor_config import MODEL_PATH, RUNS_DIR, SETUP_PATH, load_setup, tracking_config
+from wind.sensor_io import new_run_folder, write_json
+from wind.sensor_runtime import (
+    CSV_FIELDS,
+    MODEL_FIELDS,
+    SensorSession,
+    apply_plate_models,
+    check_session_zero,
+    start_camera,
+)
+from wind.sensor_serial import LiveSender, live_serial
+from wind.startup import CaptureCancelled, capture_zero_evidence, prepare_run
 
 # Set False to measure without desktop drawing overhead; stop with Ctrl+C.
 SHOW_PREVIEW = True
@@ -22,11 +31,12 @@ SERIAL_UNCERTAINTY_M_S = 0.5
 SERIAL_INTERPOLATION_DELAY_S = 0.20
 
 
-TRACKING_WARNING_S = .25
+TRACKING_WARNING_S = 0.25
 
 
 class LiveOutput:
     """Separate a rejected observation from an explicit stop or zero check."""
+
     def __init__(self, publish):
         self.publish = publish
         self.sender = publish if isinstance(publish, LiveSender) else None
@@ -62,7 +72,7 @@ class LiveOutput:
                     return
             else:
                 self.publish(self.last_speed)
-            if not self.warned and now-self.last_time >= TRACKING_WARNING_S:
+            if not self.warned and now - self.last_time >= TRACKING_WARNING_S:
                 print(f'Tracking lost. Holding {self.last_speed:.3f} m/s ({row["thick_status"]}).')
                 self.warned = True
         else:
@@ -87,8 +97,10 @@ class LiveOutput:
         rate = (info['writes'] - self.previous_writes) / elapsed
         self.previous_writes = info['writes']
         self.label = f"{info['status']} {rate:.1f} Hz"
-        return (f"{self.label} | missed {info['missed_deadlines']} | held {info['held_writes']} | "
-                f"unavailable {info['unavailable_slots']} | failures {info['write_failures']}")
+        return (
+            f"{self.label} | missed {info['missed_deadlines']} | held {info['held_writes']} | "
+            f"unavailable {info['unavailable_slots']} | failures {info['write_failures']}"
+        )
 
     def finish(self):
         self.clear()
@@ -98,8 +110,18 @@ class LiveOutput:
         return {'status': self.label}
 
 
-def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_clock=None,
-               fixed_references=False, publish_speed=None, run_profiles=None):
+def run_sensor(
+    camera,
+    setup,
+    bundle,
+    runs_dir=RUNS_DIR,
+    preview=True,
+    *,
+    epoch_clock=None,
+    fixed_references=False,
+    publish_speed=None,
+    run_profiles=None,
+):
     setup = dict(setup)
     output = LiveOutput(publish_speed)
     curves = bundle['curves']
@@ -117,7 +139,9 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
     print(f"CROPPING {'ON' if setup['crop_enabled'] else 'OFF'}: ROI={setup['session_geometry']['roi']}")
     print('Reporting the green thick plate. Unavailable angles show no speed.')
     if preview and fixed_references:
-        print('To set the run zero, turn airflow off, let the plate settle, then press z in the preview.')
+        print(
+            'To set the run zero, turn airflow off, let the plate settle, then press z in the preview.'
+        )
     session.report_performance = False
     start = time.monotonic()
     total, interval = Performance(start), Performance(start)
@@ -154,7 +178,9 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                     rate = f"{stats['processed_fps']:.1f} fps"
                     value = '--' if speed is None else f'{speed:.3f} m/s'
                     serial_info = output.report(now - last_status_at)
-                    print(f'{value}  {output.display(state, now)[0]} | {performance_line(stats)} | Serial {serial_info}')
+                    print(
+                        f'{value}  {output.display(state, now)[0]} | {performance_line(stats)} | Serial {serial_info}'
+                    )
                     interval = Performance(now)
                     last_status_at = now
                 if preview and now >= display_at:
@@ -166,7 +192,9 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                     zero_text = '--' if zero is None else f'{zero:+.2f}'
                     message += f'    Rest {zero_text} deg    {rate}'
                     header = (*output.display(state, now), SERIAL_UNCERTAINTY_M_S)
-                    cv2.imshow(WINDOW, render_observation(frame, result, setup, row, message, live=header))
+                    cv2.imshow(
+                        WINDOW, render_observation(frame, result, setup, row, message, live=header)
+                    )
                     key = cv2.waitKey(1) & 0xFF
                     if key == ord('q'):
                         break
@@ -177,8 +205,9 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                         zero_ready['thick'] = False
                         total.pause(time.monotonic())
                         try:
-                            evidence = capture_zero_evidence(camera, setup, session.config, 'thick',
-                                                             fixed_references=True)
+                            evidence = capture_zero_evidence(
+                                camera, setup, session.config, 'thick', fixed_references=True
+                            )
                         except CaptureCancelled:
                             print('Zero check cancelled. Press z to retry.')
                             continue
@@ -199,9 +228,15 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
                             print(f"Run zero set to {baselines['thick']:+.2f} deg.")
                         else:
                             mean = evidence['mean_angle_deg']
-                            offset = 'unavailable' if mean is None else f"{angular_difference(mean, curve.baseline_angle):+.2f} deg"
-                            print(f"Zero check failed. Valid frames {evidence['valid_count']}/{evidence['sample_count']}, "
-                                  f"angle standard deviation {evidence['std_angle_deg']}, offset {offset}. Press z to retry.")
+                            offset = (
+                                'unavailable'
+                                if mean is None
+                                else f"{angular_difference(mean, curve.baseline_angle):+.2f} deg"
+                            )
+                            print(
+                                f"Zero check failed. Valid frames {evidence['valid_count']}/{evidence['sample_count']}, "
+                                f"angle standard deviation {evidence['std_angle_deg']}, offset {offset}. Press z to retry."
+                            )
         closed_cleanly = True
     except KeyboardInterrupt:
         closed_cleanly = True
@@ -210,8 +245,13 @@ def run_sensor(camera, setup, bundle, runs_dir=RUNS_DIR, preview=True, *, epoch_
         ended = time.monotonic()
         serial_info = output.finish()
         summary = total.summary(ended)
-        summary.update(serial=serial_info, closed_cleanly=closed_cleanly, measurement_states=dict(states),
-                       preview=preview, uncertainty_placeholder_m_s=SERIAL_UNCERTAINTY_M_S)
+        summary.update(
+            serial=serial_info,
+            closed_cleanly=closed_cleanly,
+            measurement_states=dict(states),
+            preview=preview,
+            uncertainty_placeholder_m_s=SERIAL_UNCERTAINTY_M_S,
+        )
         if preview:
             cv2.destroyAllWindows()
         write_json(folder / 'performance.json', summary)
@@ -229,8 +269,11 @@ def main(*, serial_enabled=True):
         raise ValueError('No thick plate calibration curve. Run calibration first.')
     print(f"Setup {setup['setup_id'][:12]} | calibrated thick plate")
     print('Check that the same assembly, markers and lighting are installed.')
-    print('If physical geometry moved, repeat setup and calibration. This software cannot detect every change.')
+    print(
+        'If physical geometry moved, repeat setup and calibration. This software cannot detect every change.'
+    )
     from picamera2 import Picamera2
+
     with Picamera2() as camera:
         try:
             start_camera(camera, setup)
@@ -238,10 +281,20 @@ def main(*, serial_enabled=True):
             active = prepare_run(camera, setup, preview=SHOW_PREVIEW, run_profiles=run_profiles)
             output = nullcontext()
             if serial_enabled:
-                output = live_serial(SERIAL_UNCERTAINTY_M_S, interpolation_delay_s=SERIAL_INTERPOLATION_DELAY_S)
+                output = live_serial(
+                    SERIAL_UNCERTAINTY_M_S, interpolation_delay_s=SERIAL_INTERPOLATION_DELAY_S
+                )
             with output as publish_speed:
-                run_sensor(camera, active, bundle, preview=SHOW_PREVIEW, epoch_clock=FrameEpochClock(),
-                           fixed_references=True, publish_speed=publish_speed, run_profiles=run_profiles)
+                run_sensor(
+                    camera,
+                    active,
+                    bundle,
+                    preview=SHOW_PREVIEW,
+                    epoch_clock=FrameEpochClock(),
+                    fixed_references=True,
+                    publish_speed=publish_speed,
+                    run_profiles=run_profiles,
+                )
         except CaptureCancelled:
             print('Startup cancelled.')
         finally:

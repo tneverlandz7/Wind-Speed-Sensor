@@ -6,8 +6,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from calibration_recording import WindowRecorder, parse_recording_command
-from reference_calibration import read_windows
+from wind.calibration_recording import WindowRecorder, parse_recording_command
+from wind.window_analysis import read_windows
 
 
 class RecordingV2Tests(unittest.TestCase):

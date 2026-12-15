@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import sensor_serial
-from sensor_serial import LiveSender
+from wind import sensor_serial
+from wind.sensor_serial import LiveSender
 
 
 def transmit(events, *, delay=0.2, stop_at=140):

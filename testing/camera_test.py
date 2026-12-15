@@ -10,7 +10,7 @@ import time
 import cv2
 from picamera2 import Picamera2
 
-from camera_config import FRAME_SIZE, capture_frame, configure_camera
+from wind.camera_config import FRAME_SIZE, capture_frame, configure_camera
 
 SHOW_EVERY = 4  # Capture every frame; display every fourth at half size.
 

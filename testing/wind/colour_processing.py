@@ -5,8 +5,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-
-from new_bounding_method import box_centre
+from .geometry import box_centre
 
 GREEN_BGR = (0, 255, 0)
 DEFAULT_LOWER_HSV = (35, 100, 100)
@@ -28,8 +27,9 @@ class ColourSettings:
             values = getattr(self, name)
             if not isinstance(values, (tuple, list)) or len(values) != 3:
                 raise ValueError(f'{name} must contain H, S, V.')
-            if any(type(v) is not int or not 0 <= v <= limit
-                   for v, limit in zip(values, (179, 255, 255))):
+            if any(
+                type(v) is not int or not 0 <= v <= limit for v, limit in zip(values, (179, 255, 255))
+            ):
                 raise ValueError('HSV values must be integers: H 0..179, S/V 0..255.')
             object.__setattr__(self, name, tuple(values))
         if type(self.min_area) is not int or not 1 <= self.min_area <= 100000:
@@ -95,13 +95,15 @@ def analyse_colour(frame, settings):
         fragment_mask = np.zeros_like(raw)
         cv2.drawContours(fragment_mask, fragments, -1, 255, cv2.FILLED)
         radius = max(2, settings.close_gap)
-        expanded = cv2.dilate(fragment_mask, np.ones((2*radius+1, 2*radius+1), np.uint8))
+        expanded = cv2.dilate(fragment_mask, np.ones((2 * radius + 1, 2 * radius + 1), np.uint8))
         _, labels = cv2.connectedComponents(expanded, connectivity=8)
         nearby = {}
         for contour in fragments:
             x, y = contour[0, 0]
             nearby.setdefault(labels[y, x], []).append(contour)
-        tentative_groups = [cv2.boundingRect(np.vstack(group)) for group in nearby.values() if len(group) > 1]
+        tentative_groups = [
+            cv2.boundingRect(np.vstack(group)) for group in nearby.values() if len(group) > 1
+        ]
     return ColourResult(mask, candidates, status, raw, fragments, tentative_groups)
 
 
@@ -111,14 +113,14 @@ def draw_candidates(overlay, result, colour, fragments=False):
         cv2.drawContours(overlay, result.raw_fragments, -1, (255, 0, 255), 1)
     for contour in result.contours:
         x, y, w, h = cv2.boundingRect(contour)
-        cv2.rectangle(overlay, (x, y), (x+w-1, y+h-1), colour, 2)
+        cv2.rectangle(overlay, (x, y), (x + w - 1, y + h - 1), colour, 2)
         if colour == GREEN_BGR:
             centre = tuple(map(round, box_centre((x, y, w, h))))
         else:
             m = cv2.moments(contour)
             if not m['m00']:
                 continue
-            centre = (round(m['m10']/m['m00']), round(m['m01']/m['m00']))
+            centre = (round(m['m10'] / m['m00']), round(m['m01'] / m['m00']))
         cv2.drawMarker(overlay, centre, colour, cv2.MARKER_CROSS, 9, 2)
 
 

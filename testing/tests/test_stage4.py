@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import test_calibrate_from_csv_v2 as fixtures
 import calibrate_from_csv as cli
-from plate_calibration import PlateCurve
+from wind.plate_calibration import PlateCurve
 
 
 class Stage4Tests(unittest.TestCase):

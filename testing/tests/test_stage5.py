@@ -8,10 +8,10 @@ import unittest
 from unittest.mock import patch, Mock
 
 from test_sensor_session_v2 import Camera, SingleFrameCamera, assembly, profile_fixture, PlateCurve
-import sensor_setup
+from wind import startup
 import calibrate
 import wind_sensor as live
-import sensor_serial as serial
+from wind import sensor_serial as serial
 
 
 def fixture():
@@ -29,10 +29,10 @@ class StartupTests(unittest.TestCase):
     def test_shared_preparation_headless_and_cancel(self):
         self.assertIs(live.prepare_run, calibrate.prepare_run)
         setup, _ = fixture()
-        with patch('sensor_setup.adjust_camera', side_effect=sensor_setup.CaptureCancelled), \
-             patch('sensor_setup.acquire_run_alignment', return_value=setup) as align:
+        with patch('wind.startup.adjust_camera', side_effect=startup.CaptureCancelled), \
+             patch('wind.startup.acquire_run_alignment', return_value=setup) as align:
             self.assertIs(live.prepare_run(None, setup, False), setup)
-            with self.assertRaises(sensor_setup.CaptureCancelled):
+            with self.assertRaises(startup.CaptureCancelled):
                 live.prepare_run(None, setup, True)
             align.assert_called_once_with(None, setup, preview=False)
 
@@ -68,7 +68,7 @@ class PerformanceTests(unittest.TestCase):
                 self.assertEqual(next(csv.reader(stream)),list(live.CSV_FIELDS + live.MODEL_FIELDS))
 
     def test_regions_and_timing(self):
-        from live_performance import region, Performance, exposure_time
+        from wind.live_performance import region, Performance, exposure_time
         curve = fixture()[1]['curves']['thick']
         for value, label in [(-1,'ZERO'),(1,'LOW-SPEED ESTIMATE'),(5,'MEASURED RANGE'),(9,'OUT OF RANGE')]:
             row = {'thick_status':'ok','thick_deflection_deg':value,'thick_model_status':'ok' if value<=8 else 'out of calibration range'}
@@ -92,7 +92,7 @@ class PerformanceTests(unittest.TestCase):
 
 
 class SenderTests(unittest.TestCase):
-    @patch('sensor_serial.time.monotonic')
+    @patch('wind.sensor_serial.time.monotonic')
     def test_explicit_loss_holds_indefinitely_and_recovers_without_bridging(self, clock):
         clock.return_value = 1.0
         sender = serial.LiveSender(Mock(), .5, interpolation_delay_s=.2)
@@ -103,7 +103,7 @@ class SenderTests(unittest.TestCase):
         sender.publish(5, captured_at=1.1)
         self.assertAlmostEqual(sender._speed_at(1.25),4)
         for tick in range(12,91):
-            with patch('sensor_serial.time.monotonic', return_value=tick/10):
+            with patch('wind.sensor_serial.time.monotonic', return_value=tick/10):
                 sender.tracking_lost()
         self.assertEqual(sender._speed_at(9),5)
         clock.return_value = 9.
@@ -124,7 +124,7 @@ class SenderTests(unittest.TestCase):
         sender = serial.LiveSender(SimpleNamespace(write=write), .5)
         sender.stop.wait = lambda seconds: setattr(clock,'now',clock.now+seconds)
         sender.stop.is_set = lambda: clock.now > .07
-        with patch('sensor_serial.time.monotonic', lambda: clock.now):
+        with patch('wind.sensor_serial.time.monotonic', lambda: clock.now):
             sender.publish(2)
             sender.send()
             info = sender.stats()
@@ -172,11 +172,11 @@ class SenderTests(unittest.TestCase):
 
     def test_stall_after_continuous_tracking_loss_expires(self):
         sender = serial.LiveSender(Mock(), .5, interpolation_delay_s=.2)
-        with patch('sensor_serial.time.monotonic',return_value=1):
+        with patch('wind.sensor_serial.time.monotonic',return_value=1):
             sender.publish(5, captured_at=1)
         for i in range(1,101):
             t = 1+i*.1
-            with patch('sensor_serial.time.monotonic',return_value=t):
+            with patch('wind.sensor_serial.time.monotonic',return_value=t):
                 sender.tracking_lost()
             self.assertEqual(sender._speed_at(t+.03),5)
         self.assertIsNone(sender._speed_at(t+1.1))
@@ -247,7 +247,7 @@ class SenderTests(unittest.TestCase):
             self.assertEqual(summary['measurement_states'],{'MEASURED RANGE':1})
 
     def test_unavailable_port_and_write_failure(self):
-        with patch('sensor_serial.open_port',side_effect=OSError('offline')):
+        with patch('wind.sensor_serial.open_port',side_effect=OSError('offline')):
             with serial.live_serial(.5) as output:
                 self.assertIsNone(output)
         port = Mock()
@@ -260,9 +260,9 @@ class SenderTests(unittest.TestCase):
 
     def test_camera_processing_latency_is_not_serial_stall_time(self):
         sender = serial.LiveSender(Mock(), .5, interpolation_delay_s=.2)
-        with patch('sensor_serial.time.monotonic',return_value=.18):
+        with patch('wind.sensor_serial.time.monotonic',return_value=.18):
             sender.publish(3,captured_at=0)
-        with patch('sensor_serial.time.monotonic',return_value=.34):
+        with patch('wind.sensor_serial.time.monotonic',return_value=.34):
             sender.publish(4,captured_at=.16)
         self.assertAlmostEqual(sender._speed_at(.34),3.875)
         self.assertEqual(sender._speed_at(.48),4)
@@ -272,10 +272,10 @@ class SenderTests(unittest.TestCase):
         for delay, stall in ((.2,.4),(0,1.1)):
             sender = serial.LiveSender(Mock(),.5,interpolation_delay_s=delay)
             output = live.LiveOutput(sender)
-            with patch('sensor_serial.time.monotonic',return_value=1):
+            with patch('wind.sensor_serial.time.monotonic',return_value=1):
                 output.update(dict(thick_status='ok',thick_wind_speed_m_s=5),1,1)
             self.assertIsNone(sender._speed_at(1+stall))
-            with patch('sensor_serial.time.monotonic',return_value=1+stall):
+            with patch('wind.sensor_serial.time.monotonic',return_value=1+stall):
                 output.update(dict(thick_status='not_visible',thick_wind_speed_m_s=None),1+stall,None)
             self.assertFalse(output.holding)
             self.assertIsNone(sender._speed_at(1+stall))

@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reference_calibration import select_calibration_plate
+from wind.window_analysis import select_calibration_plate
 
 
 class CalibrationRangeTests(unittest.TestCase):

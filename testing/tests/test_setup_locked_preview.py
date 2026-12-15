@@ -5,8 +5,8 @@ import numpy as np
 from test_reference_config import profile_fixture
 from test_reference_tracking import assembly
 import sensor_setup
-from sensor_config import tracking_config
-from reference_tracking import detect_reference_markers
+from wind.sensor_config import tracking_config
+from wind.tracking import detect_reference_markers
 
 
 class SetupPreviewTests(unittest.TestCase):

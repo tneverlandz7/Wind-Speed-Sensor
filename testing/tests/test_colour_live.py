@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from colour_test import run_colour_test, FrameStats, build_preview
-from colour_processing import ColourSettings, analyse_colour
-from marker_profiles import load_marker_profiles
+from colour_test import run_colour_test, build_preview
+from wind.live_performance import FrameStats
+from wind.colour_processing import ColourSettings, analyse_colour
+from wind.marker_profiles import load_marker_profiles
 
 
 class FakeUI:

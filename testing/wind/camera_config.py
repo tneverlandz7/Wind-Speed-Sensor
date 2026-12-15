@@ -14,7 +14,9 @@ FLICKER_FRAME_DURATION_US = 12_500
 LONG_EXPOSURE = os.environ.get('WIND_SENSOR_LONG_EXPOSURE') == '1'
 LONG_EXPOSURE_FRAME_DURATION_US = 25_000
 SUPPORTED_FRAME_DURATIONS_US = (
-    FRAME_DURATION_US, FLICKER_FRAME_DURATION_US, LONG_EXPOSURE_FRAME_DURATION_US,
+    FRAME_DURATION_US,
+    FLICKER_FRAME_DURATION_US,
+    LONG_EXPOSURE_FRAME_DURATION_US,
 )
 
 
@@ -43,14 +45,18 @@ def configure_camera(camera):
         print(f"  {mode['size']}  {mode['bit_depth']} bits  up to {mode['fps']:.1f} fps")
     period = frame_duration_us()
     target_fps = round(1_000_000 / period)
-    if not any(tuple(m['size']) == FRAME_SIZE and m['bit_depth'] == 10
-               and m['fps'] >= target_fps - 1 for m in modes):
+    if not any(
+        tuple(m['size']) == FRAME_SIZE and m['bit_depth'] == 10 and m['fps'] >= target_fps - 1
+        for m in modes
+    ):
         raise RuntimeError(f'Camera does not advertise a 1332x990 10-bit mode at {target_fps} fps.')
-    camera.configure(camera.create_video_configuration(
-        main={'size': FRAME_SIZE, 'format': 'RGB888'},
-        sensor=dict(SENSOR_MODE),
-        controls={'FrameDurationLimits': (period, period)},
-    ))
+    camera.configure(
+        camera.create_video_configuration(
+            main={'size': FRAME_SIZE, 'format': 'RGB888'},
+            sensor=dict(SENSOR_MODE),
+            controls={'FrameDurationLimits': (period, period)},
+        )
+    )
     selected = camera.camera_configuration()['sensor']
     print('Sensor mode in use:', selected)
     if tuple(selected['output_size']) != FRAME_SIZE or selected['bit_depth'] != 10:
@@ -60,10 +66,12 @@ def configure_camera(camera):
         available = camera.camera_controls
         if {'AeFlickerMode', 'AeFlickerPeriod'} <= available.keys():
             from libcamera import controls
+
             flicker_enum = getattr(controls, 'AeFlickerModeEnum', None)
             if flicker_enum is not None:
-                camera.set_controls({'AeFlickerMode': flicker_enum.FlickerManual,
-                                     'AeFlickerPeriod': FLICKER_EXPOSURE_US})
+                camera.set_controls(
+                    {'AeFlickerMode': flicker_enum.FlickerManual, 'AeFlickerPeriod': FLICKER_EXPOSURE_US}
+                )
                 print('50 Hz lighting trial: requested 10,000 us flicker avoidance in auto exposure.')
                 return
         print('Automatic flicker control unavailable. You can try 10,000 us in the locked colour tuner.')
@@ -89,14 +97,18 @@ def camera_controls_from_metadata(metadata, *, max_frame_duration_us=None):
     if not isinstance(colours, (tuple, list)) or len(colours) != 2:
         raise ValueError('White-balance gains unavailable; wait and try again.')
     values = (exposure, gain, *colours)
-    if any(isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v) or v <= 0
-           for v in values):
+    if any(
+        isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v) or v <= 0 for v in values
+    ):
         raise ValueError('Exposure/gain metadata unavailable or invalid; wait and try again.')
     max_exposure = frame_duration_us() if max_frame_duration_us is None else max_frame_duration_us
     if int(exposure) != exposure or exposure > max_exposure or gain > 64 or max(colours) > 32:
         raise ValueError('Saved camera controls are outside the supported setup range.')
-    return {'ExposureTime': int(exposure), 'AnalogueGain': float(gain),
-            'ColourGains': tuple(float(v) for v in colours)}
+    return {
+        'ExposureTime': int(exposure),
+        'AnalogueGain': float(gain),
+        'ColourGains': tuple(float(v) for v in colours),
+    }
 
 
 def lock_current_controls(camera, metadata):

@@ -5,7 +5,7 @@ import json
 import math
 from dataclasses import replace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from plate_calibration import fit_plate_curve,save_bundle,load_bundle
+from wind.plate_calibration import fit_plate_curve,save_bundle,load_bundle
 
 class PlateCalibrationTests(unittest.TestCase):
     def test_zero_does_not_count_as_a_positive_level(self):

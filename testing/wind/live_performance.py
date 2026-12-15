@@ -1,6 +1,8 @@
 """Per-run live diagnostics. All durations use the monotonic clock."""
-from array import array
+
 import time
+from array import array
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -19,12 +21,12 @@ def frame_time(row):
     before = time.monotonic()
     boot = time.clock_gettime(time.CLOCK_BOOTTIME)
     after = time.monotonic()
-    if after - before > .005:
+    if after - before > 0.005:
         # Resample if scheduling interrupted the clock pair.
         before = time.monotonic()
         boot = time.clock_gettime(time.CLOCK_BOOTTIME)
         after = time.monotonic()
-        if after - before > .005:
+        if after - before > 0.005:
             raise ValueError('Could not synchronise camera and serial clocks.')
     return exposure_time(row, (before + after) / 2, boot)
 
@@ -55,9 +57,9 @@ class Performance:
         self.processing = array('d')
         self.age = array('d')
         self.lost_at = None
-        self.longest = 0.
+        self.longest = 0.0
         self.previous_stamp = None
-        self.camera_seconds = 0.
+        self.camera_seconds = 0.0
         self.camera_intervals = 0
 
     def _end_loss(self, now):
@@ -91,17 +93,26 @@ class Performance:
             self.lost_at = now
 
     def summary(self, now):
-        elapsed = max(0., (now if self.paused is None else self.paused) - self.started)
+        elapsed = max(0.0, (now if self.paused is None else self.paused) - self.started)
         count = len(self.processing)
         median, p95 = map(float, np.percentile(self.processing, [50, 95])) if count else (None, None)
-        loss = now - self.lost_at if self.lost_at is not None else 0.
-        return dict(duration_s=elapsed, processed_frames=count, valid_detections=self.valid,
-                    invalid_detections=count-self.valid, valid_fraction=self.valid/max(1,count),
-                    skipped_frames=self.skips, processed_fps=count/elapsed if elapsed else 0.,
-                    estimated_camera_fps=self.camera_intervals/self.camera_seconds if self.camera_seconds else None,
-                    processing_median_ms=median, processing_p95_ms=p95,
-                    age_p95_ms=float(np.percentile(self.age, 95)) if self.age else None,
-                    longest_tracking_loss_s=max(loss, self.longest))
+        loss = now - self.lost_at if self.lost_at is not None else 0.0
+        return dict(
+            duration_s=elapsed,
+            processed_frames=count,
+            valid_detections=self.valid,
+            invalid_detections=count - self.valid,
+            valid_fraction=self.valid / max(1, count),
+            skipped_frames=self.skips,
+            processed_fps=count / elapsed if elapsed else 0.0,
+            estimated_camera_fps=(
+                self.camera_intervals / self.camera_seconds if self.camera_seconds else None
+            ),
+            processing_median_ms=median,
+            processing_p95_ms=p95,
+            age_p95_ms=float(np.percentile(self.age, 95)) if self.age else None,
+            longest_tracking_loss_s=max(loss, self.longest),
+        )
 
 
 def performance_line(stats):
@@ -109,7 +120,39 @@ def performance_line(stats):
     age = stats['age_p95_ms']
     camera = '--' if fps is None else f'{fps:.1f}'
     latency = '--' if age is None else f'{age:.1f}'
-    return (f"Camera ~{camera} fps | processed {stats['processed_fps']:.1f} fps | "
-            f"valid {stats['valid_fraction']:.1%} | skipped {stats['skipped_frames']} | "
-            f"processing median/P95 {stats['processing_median_ms']:.1f}/{stats['processing_p95_ms']:.1f} ms | "
-            f"age P95 {latency} ms")
+    return (
+        f"Camera ~{camera} fps | processed {stats['processed_fps']:.1f} fps | "
+        f"valid {stats['valid_fraction']:.1%} | skipped {stats['skipped_frames']} | "
+        f"processing median/P95 {stats['processing_median_ms']:.1f}/{stats['processing_p95_ms']:.1f} ms | "
+        f"age P95 {latency} ms"
+    )
+
+
+@dataclass
+class FrameStats:
+    started: float
+    received_start: int
+    processed: int = 0
+    one_candidate: int = 0
+    skipped: int = 0
+    processing_seconds: float = 0
+    last_timestamp: int = None
+
+    def add(self, metadata, status, processing_seconds):
+        timestamp = metadata['SensorTimestamp']
+        if self.last_timestamp is not None:
+            period_ns = metadata['FrameDuration'] * 1000
+            self.skipped += max(0, round((timestamp - self.last_timestamp) / period_ns) - 1)
+        self.last_timestamp = timestamp
+        self.processed += 1
+        self.one_candidate += status == 'one candidate'
+        self.processing_seconds += processing_seconds
+
+    def report(self, now, received):
+        elapsed = max(now - self.started, 1e-9)
+        return (
+            f'Received: {(received - self.received_start) / elapsed:.1f} fps  '
+            f'Processed: {self.processed / elapsed:.1f} fps  Skipped: {self.skipped}  '
+            f'One candidate: {self.one_candidate / max(self.processed, 1):.0%}  '
+            f'Mask: {1000 * self.processing_seconds / max(self.processed, 1):.1f} ms'
+        )

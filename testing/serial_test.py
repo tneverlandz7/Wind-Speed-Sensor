@@ -4,7 +4,7 @@ import argparse
 import threading
 import time
 
-from sensor_serial import RATE_HZ, encode_reading, open_port
+from wind.sensor_serial import RATE_HZ, encode_reading, open_port
 
 SECONDS_PER_STEP = 5
 UNCERTAINTY_M_S = 0.5
@@ -29,7 +29,9 @@ def send_test_signal(port, stop):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--serial-only', action='store_true', help='Run without the camera or calibration files.')
+    parser.add_argument(
+        '--serial-only', action='store_true', help='Run without the camera or calibration files.'
+    )
     args = parser.parse_args()
     if not args.serial_only:
         from wind_sensor import main as run_camera

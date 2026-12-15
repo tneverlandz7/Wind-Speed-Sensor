@@ -10,9 +10,9 @@ from unittest.mock import patch
 import cv2
 from test_colour_live import FakeUI, FakeCamera
 from test_stage5 import fixture, assembly, SingleFrameCamera
-import sensor_setup
-from sensor_config import tracking_config
-from sensor_runtime import check_session_zero
+from wind import startup
+from wind.sensor_config import tracking_config
+from wind.sensor_runtime import check_session_zero
 from wind_sensor import run_sensor
 
 
@@ -38,9 +38,9 @@ class LiveColourTests(unittest.TestCase):
             return ord(key)
         ui.waitKey = press
         controls = self.setup['controls']
-        with patch('sensor_setup.capture_frame',return_value=(assembly(),controls)), \
-             patch('sensor_setup.time.monotonic',side_effect=range(50)):
-            sensor_setup.adjust_camera(FakeCamera(), self.profiles, controls, ui, saved_roles=self.saved)
+        with patch('wind.startup.capture_frame',return_value=(assembly(),controls)), \
+             patch('wind.startup.time.monotonic',side_effect=range(50)):
+            startup.adjust_camera(FakeCamera(), self.profiles, controls, ui, saved_roles=self.saved)
         self.assertEqual(self.profiles.green, replace(self.saved['green'],lower=(42,100,100),
                                                      min_area=150, close_gap=3, cleanup=True))
         self.assertEqual(self.profiles.yellow,self.saved['yellow'])
@@ -60,10 +60,10 @@ class LiveColourTests(unittest.TestCase):
             if capture.call_count == 1:
                 raise ValueError('retry')
             return self.setup['session_geometry'], {}
-        with patch('sensor_setup.adjust_camera',side_effect=adjust), \
-             patch('sensor_setup.capture_reference_alignment',side_effect=align) as capture, \
+        with patch('wind.startup.adjust_camera',side_effect=adjust), \
+             patch('wind.startup.capture_reference_alignment',side_effect=align) as capture, \
              patch('builtins.input',return_value='b'):
-            active = sensor_setup.prepare_run(None,self.setup,True,run_profiles=self.profiles)
+            active = startup.prepare_run(None,self.setup,True,run_profiles=self.profiles)
         self.assertIs(active,self.setup)
         self.assertTrue(check_session_zero(active,self.bundle,self.bundle['curves']['thick']))
         self.assertEqual(json.dumps(active),self.original)
@@ -73,14 +73,14 @@ class LiveColourTests(unittest.TestCase):
         cv2.circle(frame,(100,40),14,(0,0,255),-1)
         def batch(camera,observe,*args,**kwargs):
             return [observe(frame)[0]]*40
-        with patch('sensor_setup.capture_stable_angles',side_effect=batch), redirect_stdout(io.StringIO()) as out:
+        with patch('wind.startup.capture_stable_angles',side_effect=batch), redirect_stdout(io.StringIO()) as out:
             with self.assertRaisesRegex(ValueError,'reference area changed'):
-                sensor_setup.prepare_run(None,self.setup,False)
-            sensor_setup.prepare_run(None,self.setup,False,run_profiles=self.profiles)
+                startup.prepare_run(None,self.setup,False)
+            startup.prepare_run(None,self.setup,False,run_profiles=self.profiles)
             self.assertIn('WARNING',out.getvalue())
             self.profiles.red = replace(self.profiles.red,lower=(25,100,100),upper=(26,255,255))
             with self.assertRaisesRegex(ValueError,'stable'):
-                sensor_setup.prepare_run(None,self.setup,False,run_profiles=self.profiles)
+                startup.prepare_run(None,self.setup,False,run_profiles=self.profiles)
 
     def test_green_exclusion_is_temporary_and_never_written(self):
         self.profiles.green = replace(self.profiles.green,lower=(70,100,100))
@@ -101,7 +101,7 @@ class LiveColourTests(unittest.TestCase):
             self.assertIsNone(angle)
             return [angle]*15
         with tempfile.TemporaryDirectory() as root, \
-             patch('sensor_setup.capture_stable_angles',side_effect=batch) as capture, \
+             patch('wind.startup.capture_stable_angles',side_effect=batch) as capture, \
              patch('wind_sensor.cv2.imshow'), patch('wind_sensor.cv2.getWindowProperty',return_value=1), \
              patch('wind_sensor.cv2.destroyAllWindows'), patch('wind_sensor.cv2.waitKey',side_effect=[ord('z'),ord('q')]), \
              patch('wind_sensor.time.monotonic',side_effect=range(100)):
@@ -119,9 +119,9 @@ class LiveColourTests(unittest.TestCase):
             ui.sliders['H low'] = 44
             return next(ui.keys)
         ui.waitKey = press
-        with patch('sensor_setup.capture_frame',return_value=(assembly(),self.setup['controls'])), \
-             self.assertRaises(sensor_setup.CaptureCancelled):
-            sensor_setup.adjust_camera(camera,self.profiles,self.setup['controls'],ui,saved_roles=self.saved)
+        with patch('wind.startup.capture_frame',return_value=(assembly(),self.setup['controls'])), \
+             self.assertRaises(startup.CaptureCancelled):
+            startup.adjust_camera(camera,self.profiles,self.setup['controls'],ui,saved_roles=self.saved)
         self.assertEqual([step['AeEnable'] for step in camera.controls],[True,False])
         self.assertEqual(self.profiles.green.lower[0],44)
         self.assertEqual(tracking_config(self.setup).profiles.roles,self.saved)

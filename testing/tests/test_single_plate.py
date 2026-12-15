@@ -5,11 +5,11 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from calibration_recording import parse_recording_command
-from marker_profiles import MarkerProfiles, PLATE_ROLES
-from reference_calibration import select_calibration_plate
-from sensor_runtime import CSV_FIELDS, MODEL_FIELDS
-from sensor_config import load_setup
+from wind.calibration_recording import parse_recording_command
+from wind.marker_profiles import MarkerProfiles, PLATE_ROLES
+from wind.window_analysis import select_calibration_plate
+from wind.sensor_runtime import CSV_FIELDS, MODEL_FIELDS
+from wind.sensor_config import load_setup
 from colour_test import run_colour_test
 from test_colour_live import FakeCamera, FakeUI
 

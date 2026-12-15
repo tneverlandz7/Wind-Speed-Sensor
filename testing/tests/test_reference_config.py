@@ -6,12 +6,12 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from marker_profiles import MarkerProfiles
+from wind.marker_profiles import MarkerProfiles
 from test_reference_tracking import templates
 
 
 def profile_fixture():
-    from reference_config import build_assembly_profile, make_reference_setup
+    from wind.assembly import build_assembly_profile, make_reference_setup
     profiles=MarkerProfiles(controls={'ExposureTime':1000,'AnalogueGain':1.,'ColourGains':(1.2,1.4)})
     profile=build_assembly_profile(profiles,templates(),{'yellow':.016,'red':.016},frame_size=(360,320))
     geometry={'yellow':[100,160],'red':[100,40],'roi':[0,0,360,320],'roi_corners':None}
@@ -64,8 +64,8 @@ class ConfigTests(unittest.TestCase):
             api.realign_reference_setup(setup, dict(yellow=(250, 160), red=(250, 40)))
 
     def api(self):
-        self.assertIsNotNone(importlib.util.find_spec('reference_config'),'assembly configuration missing')
-        import reference_config
+        self.assertIsNotNone(importlib.util.find_spec('wind.assembly'),'assembly configuration missing')
+        from wind import assembly as reference_config
         return reference_config
 
     def test_alignment_changes_only_session_identity(self):
@@ -86,8 +86,8 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):api.project_reference_roi(corners,(350,170),(350,50),(360,320))
 
     def test_saved_setup_builds_runtime_profiles_as_colour_settings(self):
-        from sensor_config import tracking_config
-        from colour_processing import ColourSettings
+        from wind.sensor_config import tracking_config
+        from wind.colour_processing import ColourSettings
         config=tracking_config(profile_fixture())
         self.assertIsInstance(config.profiles.roles['green'],ColourSettings)
         self.assertIsInstance(config.profiles.roles['yellow'],ColourSettings)

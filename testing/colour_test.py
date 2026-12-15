@@ -4,79 +4,43 @@ q: quit, s: save HSV tuning, p: snapshot, l: freeze current automatic controls, 
 No video is recorded. Defaults start at green; use the HSV sliders for your tape.
 """
 
-from dataclasses import dataclass, replace
-import math
-from pathlib import Path
 import time
-
-from sensor_io import UnsupportedFormatError
+from dataclasses import replace
+from pathlib import Path
 
 import cv2
 import numpy as np
 
-from camera_config import frame_duration_us, capture_frame, configure_camera, lock_current_controls
-from colour_processing import MAX_CLOSE_GAP, ColourSettings, analyse_colour, draw_candidates, overlay_candidates
-from marker_profiles import (
-    MARKER_COLOURS_BGR,
-    DISPLAY_COLOURS,
-    MarkerProfiles,
-    ROLES,
-    load_marker_profiles,
-    save_marker_profiles,
-    save_diagnostics,
+from wind.camera_config import capture_frame, configure_camera, frame_duration_us, lock_current_controls
+from wind.colour_controls import (
+    HEADER,
+    adjust_area,
+    bar,
+    camera_limits,
+    controls_applied,
+    create_mask_sliders,
+    read_mask_sliders,
+    resize_mask,
+    selected_role,
+    show_mask_sliders,
 )
+from wind.colour_processing import analyse_colour, draw_candidates, overlay_candidates
+from wind.live_performance import FrameStats
+from wind.marker_profiles import (
+    DISPLAY_COLOURS,
+    MARKER_COLOURS_BGR,
+    MarkerProfiles,
+    load_marker_profiles,
+    save_diagnostics,
+    save_marker_profiles,
+)
+from wind.sensor_config import COLOUR_PATH, SNAPSHOTS_DIR
+from wind.sensor_io import UnsupportedFormatError
 
-ROOT = Path(__file__).resolve().parent
 PREVIEW = 'Original | HSV mask | Candidates'
 CONTROLS = 'Colour controls'
 PREVIEW_FPS = 30
-SLIDERS = [
-    ('H low', 179),
-    ('S low', 255),
-    ('V low', 255),
-    ('H high', 179),
-    ('S high', 255),
-    ('V high', 255),
-    ('Min area', 100000),
-    ('Cleanup', 1),
-    ('Gap close', MAX_CLOSE_GAP),
-    ('Exposure us', frame_duration_us()),
-    ('Gain x10', 160),
-]
-
-
-@dataclass
-class FrameStats:
-    started: float
-    received_start: int
-    processed: int = 0
-    one_candidate: int = 0
-    skipped: int = 0
-    processing_seconds: float = 0
-    last_timestamp: int = None
-
-    def add(self, metadata, status, processing_seconds):
-        timestamp = metadata['SensorTimestamp']
-        if self.last_timestamp is not None:
-            period_ns = metadata['FrameDuration'] * 1000
-            self.skipped += max(0, round((timestamp - self.last_timestamp) / period_ns) - 1)
-        self.last_timestamp = timestamp
-        self.processed += 1
-        self.one_candidate += status == 'one candidate'
-        self.processing_seconds += processing_seconds
-
-    def report(self, now, received):
-        elapsed = max(now - self.started, 1e-9)
-        return (
-            f'Received: {(received - self.received_start) / elapsed:.1f} fps  '
-            f'Processed: {self.processed / elapsed:.1f} fps  Skipped: {self.skipped}  '
-            f'One candidate: {self.one_candidate / max(self.processed, 1):.0%}  '
-            f'Mask: {1000 * self.processing_seconds / max(self.processed, 1):.1f} ms'
-        )
-
-
 PANEL = 444
-HEADER = 32
 HELP = '1 Green   2 Orange   3 Red   4 All   L Lock   A Auto   C Sample   M Mask   F Fragments   S Save   P Snapshot   H Help   Q Quit'
 
 
@@ -108,18 +72,14 @@ def candidate_summary(result):
     return f'{result.status} | {values} px^2' if areas else result.status
 
 
-def bar(width, message, colour=(235, 235, 235)):
-    strip = np.full((HEADER, width, 3), (34, 28, 23), np.uint8)
-    cv2.putText(strip, message, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 1, cv2.LINE_AA)
-    return strip
-
-
-def build_preview(frame, result, status, panel_width=PANEL, *, raw=False, colour=(0, 255, 0), fragments=True):
+def build_preview(
+    frame, result, status, panel_width=PANEL, *, raw=False, colour=(0, 255, 0), fragments=True
+):
     height = max(1, round(frame.shape[0] * panel_width / frame.shape[1]))
     size = (panel_width, height)
     original = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
     mask = result.raw_mask if raw and result.raw_mask is not None else result.mask
-    mask = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
+    mask = resize_mask(mask, size)
     overlay = overlay_candidates(frame, result, colour, fragments)
     overlay = cv2.resize(overlay, size, interpolation=cv2.INTER_AREA)
     heading = np.hstack(
@@ -159,40 +119,10 @@ def sync_manual(ui, controls):
     return _read_controls(ui)[1:]
 
 
-def camera_limits(camera):
-    available = getattr(camera, 'camera_controls', {})
-    emin, emax, *_ = available.get('ExposureTime', (1, frame_duration_us()))
-    gmin, gmax, *_ = available.get('AnalogueGain', (1, 16))
-    return (
-        (max(1, math.ceil(emin)), min(frame_duration_us(), int(emax))),
-        (max(10, math.ceil(10 * gmin)), min(160, int(10 * gmax))),
-    )
-
-
-def controls_applied(requested, metadata):
-    # Camera line timing and gain steps can quantise the requested values.
-    return (
-        math.isclose(metadata.get('ExposureTime', 0), requested['ExposureTime'], abs_tol=30, rel_tol=0.01)
-        and math.isclose(metadata.get('AnalogueGain', 0), requested['AnalogueGain'], abs_tol=0.1, rel_tol=0.05)
-        and np.allclose(metadata.get('ColourGains', (0, 0)), requested['ColourGains'], atol=0.05, rtol=0.03)
-    )
-
-
 def _create_controls(ui, settings, limits):
     ui.namedWindow(CONTROLS, cv2.WINDOW_NORMAL)
-    initial = (
-        *settings.lower,
-        *settings.upper,
-        settings.min_area,
-        int(settings.cleanup),
-        settings.close_gap,
-        1000,
-        10,
-    )
-    for (name, maximum), value in zip(SLIDERS, initial):
-        minimum = 0
-        if name in ('Exposure us', 'Gain x10'):
-            minimum, maximum = limits[0 if name == 'Exposure us' else 1]
+    create_mask_sliders(ui, CONTROLS, settings)
+    for name, value, (minimum, maximum) in zip(('Exposure us', 'Gain x10'), (1000, 10), limits):
         ui.createTrackbar(name, CONTROLS, min(maximum, max(minimum, value)), maximum, lambda value: None)
         if minimum and hasattr(ui, 'setTrackbarMin'):
             ui.setTrackbarMin(name, CONTROLS, minimum)
@@ -200,18 +130,14 @@ def _create_controls(ui, settings, limits):
 
 
 def _read_controls(ui):
-    values = [ui.getTrackbarPos(name, CONTROLS) for name, _ in SLIDERS]
-    settings = ColourSettings(
-        tuple(values[:3]), tuple(values[3:6]), max(1, values[6]), bool(values[7]), close_gap=values[8]
-    )
-    # Zero slider positions are clamped to supported settings for manual operation.
-    return settings, max(1, values[9]), max(1.0, values[10] / 10)
+    settings = read_mask_sliders(ui, CONTROLS)
+    exposure = ui.getTrackbarPos('Exposure us', CONTROLS)
+    gain = ui.getTrackbarPos('Gain x10', CONTROLS)
+    return settings, max(1, exposure), max(1.0, gain / 10)
 
 
 def _show_role_sliders(ui, settings):
-    values = (*settings.lower, *settings.upper, settings.min_area, int(settings.cleanup), settings.close_gap)
-    for (name, _), value in zip(SLIDERS, values):
-        ui.setTrackbarPos(name, CONTROLS, value)
+    show_mask_sliders(ui, CONTROLS, settings)
 
 
 def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.monotonic):
@@ -242,7 +168,9 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
         and limits[1][0] <= 10 * controls['AnalogueGain'] <= limits[1][1]
     )
     if profiles.controls and not locked:
-        print('Camera settings incompatible with current mode. Reusing colours with automatic camera controls.')
+        print(
+            'Camera settings incompatible with current mode. Reusing colours with automatic camera controls.'
+        )
     started = False
     total_skipped = 0
     settle = 0
@@ -300,7 +228,9 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
             if all_mode:
                 results = {k: analyse_colour(frame, v) for k, v in profiles.roles.items()}
                 status = (
-                    'one candidate' if all(r.status == 'one candidate' for r in results.values()) else 'check'
+                    'one candidate'
+                    if all(r.status == 'one candidate' for r in results.values())
+                    else 'check'
                 )
             else:
                 result = analyse_colour(frame, settings)
@@ -386,7 +316,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                 continue
             if key in map(ord, '123'):
                 all_mode = False
-                active = ROLES[key - ord('1')]
+                active = selected_role(key)
                 settings = profiles.roles[active]
                 _show_role_sliders(ui, settings)
             elif key == ord('4'):
@@ -410,14 +340,15 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
             elif key in (ord('s'), ord('p')):
                 try:
                     if key == ord('p'):
-                        destination = save_diagnostics(snapshots_dir, frame, profiles, active, metadata, locked)
+                        destination = save_diagnostics(
+                            snapshots_dir, frame, profiles, active, metadata, locked
+                        )
                         message = f'Saved snapshot {destination.name}'
                     elif settling:
-                        message = (
-                            'Camera controls are settling. Check actual values or press A to return to auto.'
-                        )
+                        message = 'Camera controls are settling. Check actual values or press A to return to auto.'
                     elif any(
-                        any(a > b for a, b in zip(v.lower[1:], v.upper[1:])) for v in profiles.roles.values()
+                        any(a > b for a, b in zip(v.lower[1:], v.upper[1:]))
+                        for v in profiles.roles.values()
                     ):
                         message = 'Invalid S/V range. Check all three colours before saving.'
                     else:
@@ -442,8 +373,7 @@ def run_colour_test(camera, settings_path, snapshots_dir, ui=cv2, clock=time.mon
                 elif key == ord('f'):
                     fragments = not fragments
                 elif chr(key) in '[]-+=':
-                    delta = {'[': -10, ']': 10, '-': -1, '+': 1, '=': 1}[chr(key)]
-                    ui.setTrackbarPos('Min area', CONTROLS, min(100000, max(1, settings.min_area + delta)))
+                    adjust_area(ui, CONTROLS, key, settings)
     except KeyboardInterrupt:
         print('Colour test stopped.')
     finally:
@@ -462,7 +392,7 @@ def main():
 
     with Picamera2() as camera:
         configure_camera(camera)
-        run_colour_test(camera, ROOT / 'colour_settings.json', ROOT / 'colour_snapshots')
+        run_colour_test(camera, COLOUR_PATH, SNAPSHOTS_DIR)
 
 
 if __name__ == '__main__':

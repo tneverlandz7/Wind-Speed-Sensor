@@ -1,9 +1,32 @@
-# Part 2 — camera wind sensor
+# Camera wind sensor · testing
 
 The camera tracks the **green** marker on one **70 × 60 × 3 mm** acrylic plate.
 The **orange** hinge marker and **red** backplate reference define the angle
 reference. The measured deflection is converted to wind speed by the curve
 fitted from the tunnel reference CSV.
+
+## Quick start
+
+Run the seven programs from `~/Wind-Speed-Sensor/testing` in the Pi desktop
+terminal. Keep the `wind/` directory with them when copying to another Pi.
+The scripts locate settings and recordings relative to this directory,
+even when launched from elsewhere.
+
+For an already configured and calibrated sensor, run `python wind_sensor.py`.
+For a new installation, follow the [Pi preparation](#raspberry-pi-preparation)
+instructions first, then run the following in order.
+
+```bash
+python camera_test.py
+python colour_test.py
+python sensor_setup.py
+python calibrate.py
+python calibrate_from_csv.py
+python wind_sensor.py
+```
+
+Use `python serial_test.py --serial-only` separately to check the logger.
+It sends synthetic readings for 55 seconds.
 
 ## Programs
 
@@ -15,7 +38,7 @@ fitted from the tunnel reference CSV.
 | `calibrate.py` | Record timestamped camera observations and mark zero, calibration and validation windows. |
 | `calibrate_from_csv.py` | Import the reference sensor CSV, fit and validate the thick plate curve, and optionally activate it. |
 | `wind_sensor.py` | Measure the thick plate using its calibration curve and save a CSV log. |
-| `marker_profiles.py`, `reference_config.py`, `reference_tracking.py`, `rectangular_marker.py`, `plate_calibration.py` | Shared colour, geometry, detection and model code. |
+| `serial_test.py` | Send a synthetic staircase with or without the camera. |
 
 The camera programs show live video. Calibration recording and measurement
 save detections and timestamps as CSV and JSON.
@@ -27,22 +50,22 @@ need a Pi desktop session.
 
 ```bash
 sudo apt update
-sudo apt install -y git python3-venv python3-picamera2 python3-opencv python3-numpy
+sudo apt install -y git python3-venv python3-picamera2 python3-opencv python3-numpy python3-serial
 cd ~
 git clone https://github.com/tneverlandz7/Wind-Speed-Sensor.git
 python3 -m venv ~/comp0219 --system-site-packages
 source ~/comp0219/bin/activate
-cd ~/Wind-Speed-Sensor/Part-2
+cd ~/Wind-Speed-Sensor/testing
 ```
 
 If the repository or environment already exists, skip its creation. To update
 an existing clone, run `git pull` from `~/Wind-Speed-Sensor`, then return to
-`Part-2`. Keep the environment active while running the programs. The apt
+`testing`. Keep the environment active while running the programs. The apt
 packages supply Picamera2, OpenCV (`cv2`) and NumPy; do not install these three
 with pip on the Pi.
 
 Check the camera connection with `rpicam-hello --list-cameras`. Stop any other
-camera program before starting a Part-2 script; only one program can use the
+camera program before starting another script. Only one program can use the
 camera at a time.
 
 ```bash
@@ -195,7 +218,7 @@ New accepted rows use `thick_source=bounding`. The existing
 calibration reads the original angles in each recording.
 
 For the original rectangle fits and dashed candidate fallback, change
-`TRACKING_METHOD` in `reference_tracking.py` to `'rectangle'` and restart.
+`TRACKING_METHOD` in `wind/tracking.py` to `'rectangle'` and restart.
 See the [Stage 2C plan](docs/superpowers/plans/2026-12-15-bounding.md).
 
 ## 3. Record camera data and mark windows
@@ -429,17 +452,56 @@ Logger 1.1.0 or newer for the two-column format. See the
 
 ## Saved and generated files
 
-Tuning, the active setup and the active calibration are local Pi files
-ignored by Git. Recordings and snapshots under `sensor_runs/` can be tracked.
-The single-plate workflow uses version 3 artifacts.
-Start with new tuning, setup, and calibration for this assembly. Keep earlier
-runs and their reference CSVs as historical records.
+Paths below are relative to the directory containing the seven programs.
 
-The Python tests run on a development computer without a camera:
+| Location | Contents |
+| --- | --- |
+| `colour_settings.json` | Permanent settings from colour tuning |
+| `colour_snapshots/` | Optional colour diagnostics |
+| `sensor_setup.json` | Saved camera, colour and geometry settings |
+| `calibration.json` | Activated speed curve |
+| `sensor_runs/` | Recordings, analyses and measurement logs |
+
+The three active JSON files and colour snapshots are local and ignored by
+Git. Keep them when deploying an existing assembly. Copying only the Python
+code to a new Pi will not transfer those settings. Existing version 3 runs
+remain readable. Keep their reference CSVs with the recordings.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Python cannot import `wind` | Copy the complete `testing/` folder, including `wind/__init__.py`. Launch a top-level program. |
+| Alignment fails | Make orange and red fully visible. Use **B** to revisit the controls. |
+| Speed is blank despite an angle | Check the zero status. With the fan off, press **Z** when required. |
+| A speed is held | Check the green mask and visibility. The camera CSV preserves missing readings. |
+| Logger shows 0.500 as speed | Verify that the logger supports the two-column format. |
+
+## Shared code
+
+The `wind/` package contains the implementation behind the commands.
+The package modules are imported by the programs and do not need to be run directly.
+
+| Task | Modules in `wind/` |
+| --- | --- |
+| Camera and startup alignment | `camera_config`, `startup` |
+| Colour controls, masks and storage | `colour_controls`, `colour_processing`, `marker_profiles` |
+| Geometry, assembly identity and detection | `geometry`, `assembly`, `tracking`, `bounding_marker`, `rectangular_marker` |
+| Observation stream and drawing | `sensor_runtime`, `preview` |
+| Record calibration windows | `calibration_recording`, `calibration_preview`, `calibration_timing` |
+| Analyse, fit and report | `window_analysis`, `calibration_stats`, `plate_calibration`, `calibration_review`, `calibration_report` |
+| Performance and output | `live_performance`, `sensor_serial` |
+| Paths, file formats and fingerprints | `sensor_config`, `sensor_io` |
+
+## Development checks
+
+Run the tests from the same directory as the programs. The tests use camera
+and serial doubles, so they also run on a development computer.
 
 ```bash
-python3 -m unittest discover -s Part-2/tests -q
-python3 -m compileall -q Part-2
+cd ~/Wind-Speed-Sensor/testing
+python3 -B -m unittest discover -s tests -q
+python3 -m compileall -q wind *.py
 ```
 
 ## Pi and wind tunnel acceptance

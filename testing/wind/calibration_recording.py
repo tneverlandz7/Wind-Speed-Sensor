@@ -1,21 +1,20 @@
 """Continuous raw-angle recording and explicit steady measurement windows."""
 
 import csv
-import hashlib
-import json
 import re
 import time
 import uuid
 
 import cv2
 
-from calibration_preview import TerminalCommands, recording_preview
-from calibration_stats import WindowStats
-from calibration_timing import FrameEpochClock, finite_number, pi_identity
-from sensor_io import FORMAT_VERSION
-from reference_config import THICK_PLATE_MM
-from sensor_config import load_setup, write_json
-from sensor_runtime import CSV_FIELDS, WINDOW, SensorSession, new_run_folder, render_observation
+from .assembly import sheet_identity
+from .calibration_preview import TerminalCommands, recording_preview
+from .calibration_stats import WindowStats
+from .calibration_timing import FrameEpochClock, pi_identity
+from .preview import WINDOW, render_observation
+from .sensor_config import load_setup
+from .sensor_io import FORMAT_VERSION, finite, new_run_folder, write_json
+from .sensor_runtime import CSV_FIELDS, SensorSession
 
 COMMAND_HELP = """Pi terminal commands
   zero       Start the fan-off resting window
@@ -44,17 +43,6 @@ def parse_recording_command(command):
     raise ValueError('Unknown or incomplete command.\n' + COMMAND_HELP)
 
 
-def sheet_identity(sheet):
-    if (
-        not isinstance(sheet, dict)
-        or sheet.get('name') != 'thick plate'
-        or sheet.get('plates') != {'thick': list(THICK_PLATE_MM)}
-    ):
-        raise ValueError('Calibration requires the configured thick plate assembly.')
-    encoded = json.dumps(sheet, sort_keys=True, separators=(',', ':'), allow_nan=False)
-    return hashlib.sha256(encoded.encode()).hexdigest()
-
-
 class WindowRecorder:
     def __init__(self, stream):
         self.stream = stream
@@ -65,14 +53,16 @@ class WindowRecorder:
 
     def _save(self):
         self.stream.seek(0)
-        writer = csv.DictWriter(self.stream, fieldnames=('name', 'role', 'target', 'start_epoch', 'end_epoch'))
+        writer = csv.DictWriter(
+            self.stream, fieldnames=('name', 'role', 'target', 'start_epoch', 'end_epoch')
+        )
         writer.writeheader()
         writer.writerows(self.rows)
         self.stream.truncate()
         self.stream.flush()
 
     def begin(self, role, name, epoch_s, target='thick'):
-        epoch = finite_number(epoch_s, 'Window time')
+        epoch = finite(epoch_s, 'Window time')
         if self.active is not None:
             raise ValueError('End the active window before beginning another.')
         if role not in ('zero', 'cal', 'val') or target != 'thick':
@@ -80,7 +70,9 @@ class WindowRecorder:
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', name) or any(
             r['name'] == name for r in self.rows
         ):
-            raise ValueError('Window names must be unique, up to 80 letters/numbers/dots/dashes/underscores.')
+            raise ValueError(
+                'Window names must be unique, up to 80 letters/numbers/dots/dashes/underscores.'
+            )
         if role == 'zero' and any(r['role'] == 'zero' and r['target'] == target for r in self.rows):
             raise ValueError(f'Duplicate zero window for {target}.')
         if self.rows and epoch < self.rows[-1]['end_epoch']:
@@ -91,7 +83,7 @@ class WindowRecorder:
         self._save()
 
     def end(self, epoch_s):
-        epoch = finite_number(epoch_s, 'Window time')
+        epoch = finite(epoch_s, 'Window time')
         if self.active is None:
             raise ValueError('No active window to end.')
         if epoch <= self.active['start_epoch']:
@@ -266,7 +258,8 @@ def run_recording(
                         message = f"{active['role'].upper()} {active['name']} | {elapsed:.2f} s | end | cancel | status"
                     view = render_observation(frame, result, setup, row, message)
                     cv2.imshow(
-                        WINDOW, recording_preview(view, stats, fps, row['processing_ms'], session.total_skipped)
+                        WINDOW,
+                        recording_preview(view, stats, fps, row['processing_ms'], session.total_skipped),
                     )
                     if (
                         cv2.waitKey(1) & 0xFF in (ord('q'), ord('Q'))
@@ -295,7 +288,9 @@ def run_recording(
     print(f"Recording {metadata['state']} | {folder}")
     if windows is not None:
         windows.summary(end, finished=True)
-    print(f"Duration {end-first:.2f} s | Readings {metadata['sample_count']} | Skipped {session.total_skipped}")
+    print(
+        f"Duration {end-first:.2f} s | Readings {metadata['sample_count']} | Skipped {session.total_skipped}"
+    )
     if metadata['state'] == 'failed':
         print(metadata['error'])
     else:

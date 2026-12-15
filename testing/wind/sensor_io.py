@@ -1,10 +1,12 @@
 """Small persistence/validation primitives shared by the sensor programs."""
+
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 
 FORMAT_VERSION = 3
 
@@ -18,7 +20,9 @@ class UnsupportedFormatError(ValueError):
 
 
 def fingerprint(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    ).hexdigest()
 
 
 def finite(value, name):
@@ -32,7 +36,9 @@ def write_json(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, suffix='.tmp', delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            mode='w', dir=path.parent, suffix='.tmp', delete=False
+        ) as stream:
             temporary = Path(stream.name)
             json.dump(payload, stream, indent=2, allow_nan=False)
             stream.write('\n')
@@ -50,3 +56,10 @@ def read_versioned(path, field='version'):
     if type(version) is not int or version != FORMAT_VERSION:
         raise UnsupportedFormatError(version)
     return payload
+
+
+def new_run_folder(root, prefix):
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_')
+    return Path(tempfile.mkdtemp(prefix=prefix + '_' + stamp, dir=root))

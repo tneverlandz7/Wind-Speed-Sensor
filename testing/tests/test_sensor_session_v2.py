@@ -16,17 +16,18 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sensor_runtime import SensorSession, render_observation
-from sensor_config import tracking_config
+from wind.sensor_runtime import SensorSession
+from wind.preview import render_observation
+from wind.sensor_config import tracking_config
 from test_reference_config import profile_fixture
 from test_reference_tracking import assembly
 from test_reference_tracking import templates
-from calibration_recording import run_recording
-from marker_profiles import MarkerProfiles
-from plate_calibration import PlateCurve
-from reference_config import build_assembly_profile, make_reference_setup
-from reference_tracking import detect_reference_markers
-import sensor_setup
+from wind.calibration_recording import run_recording
+from wind.marker_profiles import MarkerProfiles
+from wind.plate_calibration import PlateCurve
+from wind.assembly import build_assembly_profile, make_reference_setup
+from wind.tracking import detect_reference_markers
+from wind import startup
 from wind_sensor import run_sensor
 
 
@@ -79,8 +80,8 @@ class SensorSessionV2Tests(unittest.TestCase):
         def acquire(camera, observe, title, **kwargs):
             return [observe(frame)[0] for _ in range(32)]
 
-        with patch('sensor_setup.capture_stable_angles', side_effect=acquire):
-            active = sensor_setup.acquire_run_alignment(None, setup, preview=False)
+        with patch('wind.startup.capture_stable_angles', side_effect=acquire):
+            active = startup.acquire_run_alignment(None, setup, preview=False)
         self.assertEqual(active['session_geometry']['roi'], [170, 20, 190, 220])
         self.assertEqual(active['plate_ids'], setup['plate_ids'])
         self.assertNotIn('zero_checks', active)
@@ -113,9 +114,9 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('calibrate.load_setup', return_value=setup),
             patch('calibrate.start_camera'),
             patch('calibrate.TerminalCommands', return_value=SimpleNamespace(poll=lambda: 'stop')),
-            patch('calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
-            patch('calibration_recording.FrameEpochClock', RecordingClock),
-            patch('sensor_setup.capture_stable_angles', side_effect=acquire),
+            patch('wind.calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
+            patch('wind.calibration_recording.FrameEpochClock', RecordingClock),
+            patch('wind.startup.capture_stable_angles', side_effect=acquire),
         ):
             run = calibrate.main(preview=False)
             saved = json.loads((run / 'setup.json').read_text())
@@ -151,7 +152,7 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('wind_sensor.cv2.getWindowProperty', return_value=1),
             patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzzzq')),
             patch('wind_sensor.cv2.destroyAllWindows'),
-            patch('sensor_setup.capture_stable_angles', side_effect=zero_samples),
+            patch('wind.startup.capture_stable_angles', side_effect=zero_samples),
         ):
             path = run_sensor(camera, setup, bundle, folder, fixed_references=True,
                               publish_speed=published.append)
@@ -187,7 +188,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertEqual(row['thick_deflection_deg'], 5)
         self.assertEqual(row['thick_boundary_residual_px'], result.plates['thick'].fit.boundary_residual_px)
 
-    @patch('reference_tracking.TRACKING_METHOD', 'rectangle')
+    @patch('wind.tracking.TRACKING_METHOD', 'rectangle')
     def test_setup_recorder_and_measurement_agree_on_marker_fits(self):
         initial = profile_fixture()
         profiles = MarkerProfiles(controls=initial['controls'])
@@ -267,7 +268,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertGreater(blue, 0)
         self.assertGreater(red, 0)
 
-    @patch('reference_tracking.TRACKING_METHOD', 'rectangle')
+    @patch('wind.tracking.TRACKING_METHOD', 'rectangle')
     def test_preview_draws_provisional_box_and_line_for_a_rejected_size(self):
         frame = rejected_size_frame()
         setup = profile_fixture()
@@ -284,7 +285,7 @@ class SensorSessionV2Tests(unittest.TestCase):
     def test_default_bounding_recording_and_speed(self):
         self.check_recording_and_speed('bounding', (0, 255, 0))
 
-    @patch('reference_tracking.TRACKING_METHOD', 'rectangle')
+    @patch('wind.tracking.TRACKING_METHOD', 'rectangle')
     def test_recording_and_live_speed_use_the_dashed_candidate_when_the_solid_fit_fails(self):
         self.check_recording_and_speed('', (0, 165, 255))
 

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from camera_config import configure_camera, capture_frame, camera_controls_from_metadata, lock_current_controls
+from wind.camera_config import configure_camera, capture_frame, camera_controls_from_metadata, lock_current_controls
 
 
 class Camera:
@@ -26,7 +26,7 @@ class CameraTests(unittest.TestCase):
     def test_long_exposure_mode_uses_40fps_and_allows_a_20ms_exposure(self):
         camera = Camera()
         metadata = {'ExposureTime': 20000, 'AnalogueGain': 1, 'ColourGains': (1, 1)}
-        with patch('camera_config.LONG_EXPOSURE', True, create=True):
+        with patch('wind.camera_config.LONG_EXPOSURE', True, create=True):
             configure_camera(camera)
             self.assertEqual(camera.config['controls']['FrameDurationLimits'], (25000, 25000))
             self.assertEqual(camera_controls_from_metadata(metadata)['ExposureTime'], 20000)
@@ -35,7 +35,7 @@ class CameraTests(unittest.TestCase):
         metadata = {'ExposureTime': 10000, 'AnalogueGain': 1, 'ColourGains': (1, 1)}
         with self.assertRaises(ValueError):
             camera_controls_from_metadata(metadata)
-        with patch('camera_config.FLICKER_50HZ', True):
+        with patch('wind.camera_config.FLICKER_50HZ', True):
             self.assertEqual(camera_controls_from_metadata(metadata)['ExposureTime'], 10000)
 
     def test_50hz_trial_leaves_room_for_a_full_lighting_cycle(self):
@@ -44,7 +44,7 @@ class CameraTests(unittest.TestCase):
         camera.set_controls = lambda controls: setattr(camera, 'applied', controls)
         libcamera = SimpleNamespace(controls=SimpleNamespace(
             AeFlickerModeEnum=SimpleNamespace(FlickerManual=1)))
-        with patch.dict(sys.modules, {'libcamera': libcamera}), patch('camera_config.FLICKER_50HZ', True):
+        with patch.dict(sys.modules, {'libcamera': libcamera}), patch('wind.camera_config.FLICKER_50HZ', True):
             configure_camera(camera)
         low, high = camera.config['controls']['FrameDurationLimits']
         self.assertEqual((low, high), (12500, 12500))
@@ -53,7 +53,7 @@ class CameraTests(unittest.TestCase):
     def test_50hz_trial_can_run_on_a_camera_without_flicker_controls(self):
         camera = Camera()
         camera.camera_controls = {}
-        with patch('camera_config.FLICKER_50HZ', True):
+        with patch('wind.camera_config.FLICKER_50HZ', True):
             configure_camera(camera)
         self.assertEqual(camera.config['controls']['FrameDurationLimits'], (12500, 12500))
 

@@ -1,11 +1,10 @@
 """Serial output for the Wind Tunnel Logger."""
 
-from collections import deque
-from contextlib import contextmanager
 import math
 import threading
 import time
-
+from collections import deque
+from contextlib import contextmanager
 
 PORT = '/dev/ttyAMA0'
 BAUD = 115200
@@ -46,7 +45,11 @@ class LiveSender:
         self.publish(speed)
 
     def _expire_stall(self, now):
-        timeout = MAX_SAMPLE_AGE_S if self.holding or not self.interpolation_delay_s else MAX_INTERPOLATION_GAP_S
+        timeout = (
+            MAX_SAMPLE_AGE_S
+            if self.holding or not self.interpolation_delay_s
+            else MAX_INTERPOLATION_GAP_S
+        )
         if self.last_frame is not None and now - self.last_frame > timeout:
             self.samples.clear()
             self.holding = self.recovering = False
@@ -121,13 +124,20 @@ class LiveSender:
     def stats(self):
         with self.lock:
             end = self.finished if self.finished is not None else time.monotonic()
-            duration = max(0., end-self.started) if self.started is not None else 0.
+            duration = max(0.0, end - self.started) if self.started is not None else 0.0
             status = 'failed' if self.failures else 'stopped' if self.finished is not None else 'active'
-            return dict(status=status, writes=self.writes, held_writes=self.held_writes,
-                        missed_deadlines=self.missed, unavailable_slots=self.unavailable,
-                        write_failures=self.failures, duration_s=duration,
-                        effective_hz=self.writes/duration if duration else 0.,
-                        interpolation_delay_s=self.interpolation_delay_s, target_hz=RATE_HZ)
+            return dict(
+                status=status,
+                writes=self.writes,
+                held_writes=self.held_writes,
+                missed_deadlines=self.missed,
+                unavailable_slots=self.unavailable,
+                write_failures=self.failures,
+                duration_s=duration,
+                effective_hz=self.writes / duration if duration else 0.0,
+                interpolation_delay_s=self.interpolation_delay_s,
+                target_hz=RATE_HZ,
+            )
 
     def shutdown(self):
         self.stop.set()
@@ -158,7 +168,7 @@ class LiveSender:
                     with self.lock:
                         self.missed += skipped
                     deadline += skipped * period
-                self.stop.wait(max(0., deadline - now))
+                self.stop.wait(max(0.0, deadline - now))
         except OSError as error:
             with self.lock:
                 self.failures += 1

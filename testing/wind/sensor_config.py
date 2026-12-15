@@ -1,12 +1,15 @@
 """Single-plate assembly setup persistence."""
+
 from pathlib import Path
 
-from reference_config import make_reference_setup
-from sensor_io import UnsupportedFormatError, read_versioned, write_json
-from marker_profiles import PLATE_ROLES, profiles_from_payload
-from reference_tracking import ReferenceTrackingConfig
+from .assembly import make_reference_setup
+from .marker_profiles import PLATE_ROLES, profiles_from_payload
+from .sensor_io import UnsupportedFormatError, read_versioned, write_json
+from .tracking import ReferenceTrackingConfig
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
+COLOUR_PATH = ROOT / 'colour_settings.json'
+SNAPSHOTS_DIR = ROOT / 'colour_snapshots'
 SETUP_PATH = ROOT / 'sensor_setup.json'
 MODEL_PATH = ROOT / 'calibration.json'
 RUNS_DIR = ROOT / 'sensor_runs'
@@ -30,8 +33,10 @@ def load_setup(path=SETUP_PATH):
         checked = make_reference_setup(payload['profile'], payload['session_geometry'])
     except (KeyError, TypeError) as error:
         raise ValueError('Incomplete setup. Rerun sensor_setup.py.') from error
-    if any(payload.get(key) != checked[key] for key in
-           ('angle_convention', 'profile_id', 'plate_ids', 'calibration_ranges')):
+    if any(
+        payload.get(key) != checked[key]
+        for key in ('angle_convention', 'profile_id', 'plate_ids', 'calibration_ranges')
+    ):
         raise ValueError('Setup identity is invalid. Rerun sensor_setup.py.')
     if isinstance(payload.get('zero_checks'), dict):
         checked['zero_checks'] = payload['zero_checks']
@@ -39,8 +44,9 @@ def load_setup(path=SETUP_PATH):
 
 
 def tracking_config(setup):
-    profiles = profiles_from_payload(setup['profile']['roles'],
-                                     setup['profile']['shared']['camera'].get('controls'))
+    profiles = profiles_from_payload(
+        setup['profile']['roles'], setup['profile']['shared']['camera'].get('controls')
+    )
     geometry = setup['session_geometry']
     templates = {}
     for plate in PLATE_ROLES:
@@ -50,6 +56,10 @@ def tracking_config(setup):
             if plate in geometry.get('sweeps', {}):
                 template['sweep_deg'] = geometry['sweeps'][plate]
             templates[plate] = template
-    return ReferenceTrackingConfig(tuple(geometry['roi']), profiles, templates,
-                                  {'yellow': tuple(geometry['yellow']), 'red': tuple(geometry['red'])},
-                                  setup['profile']['shared']['fixed_area_ratios'])
+    return ReferenceTrackingConfig(
+        tuple(geometry['roi']),
+        profiles,
+        templates,
+        {'yellow': tuple(geometry['yellow']), 'red': tuple(geometry['red'])},
+        setup['profile']['shared']['fixed_area_ratios'],
+    )

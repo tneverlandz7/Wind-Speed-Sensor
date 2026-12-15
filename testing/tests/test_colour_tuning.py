@@ -6,8 +6,8 @@ import cv2
 import numpy as np
 from test_colour_live import FakeCamera, FakeUI
 import colour_test as tuner
-from marker_profiles import MarkerProfiles, load_marker_profiles, save_marker_profiles
-from colour_processing import ColourSettings, analyse_colour
+from wind.marker_profiles import MarkerProfiles, load_marker_profiles, save_marker_profiles
+from wind.colour_processing import ColourSettings, analyse_colour
 
 
 class TuningTests(unittest.TestCase):

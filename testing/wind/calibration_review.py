@@ -1,4 +1,5 @@
 """Review the analysis copy of a recording and explain validation coverage."""
+
 import math
 
 
@@ -6,9 +7,11 @@ def window_table(result):
     settings = result['settings']
     rows = result['windows']
     accepted = [r['role'] for r in rows if r['accepted']]
-    lines = [f"Accepted windows    CAL {accepted.count('cal')}    VAL {accepted.count('val')}"
-             f"    ZERO {accepted.count('zero')}    Excluded {len(rows)-len(accepted)}",
-             'ID  Window           Role  Usable   Ref m/s  Ref SD  Defl deg  SD deg   Valid  Skips']
+    lines = [
+        f"Accepted windows    CAL {accepted.count('cal')}    VAL {accepted.count('val')}"
+        f"    ZERO {accepted.count('zero')}    Excluded {len(rows)-len(accepted)}",
+        'ID  Window           Role  Usable   Ref m/s  Ref SD  Defl deg  SD deg   Valid  Skips',
+    ]
 
     def number(value, spec='.3f'):
         return '--' if value is None else format(value, spec)
@@ -22,10 +25,12 @@ def window_table(result):
         usable = '--' if duration is None else f'{duration:.2f}s'
         # Excluded rows may contain a raw angle instead of deflection.
         angle = row.get('mean_angle_deg') if row['accepted'] else None
-        line = (f"{i:2}  {name:<16} {role:4} {usable:>7} {number(row.get('reference_speed_m_s')):>8}"
-                f" {number(row.get('reference_std_m_s')):>7} {number(angle, '+.3f'):>9}"
-                f" {number(row.get('std_angle_deg')):>7} {number(row.get('valid_fraction'), '.1%'):>7}"
-                f" {row.get('skipped_frames', '--'):>6}")
+        line = (
+            f"{i:2}  {name:<16} {role:4} {usable:>7} {number(row.get('reference_speed_m_s')):>8}"
+            f" {number(row.get('reference_std_m_s')):>7} {number(angle, '+.3f'):>9}"
+            f" {number(row.get('std_angle_deg')):>7} {number(row.get('valid_fraction'), '.1%'):>7}"
+            f" {row.get('skipped_frames', '--'):>6}"
+        )
         if not row['accepted']:
             lines.append(f"{line}  EXCLUDED  {row['reason']}")
             continue
@@ -35,7 +40,9 @@ def window_table(result):
         if duration < settings['min_duration_s']:
             lines.append(f"    WARNING  short window under {settings['min_duration_s']:g} s, included")
         if row['std_angle_deg'] > settings['max_angle_std_deg']:
-            lines.append(f"    WARNING  unstable angle above {settings['max_angle_std_deg']:g} deg SD, included")
+            lines.append(
+                f"    WARNING  unstable angle above {settings['max_angle_std_deg']:g} deg SD, included"
+            )
         if row['reference_unsteady']:
             lines.append('    WARNING  variable reference speed, included')
     return '\n'.join(lines)
@@ -60,8 +67,10 @@ def review_roles(result, settings, prepare_fit_points):
                 for p in grouped:
                     if p['role'] != 'validation':
                         continue
-                    if not (min(speeds) <= p['reference_speed_m_s'] <= max(speeds)
-                            and min(angles) <= p['mean_angle_deg'] <= max(angles)):
+                    if not (
+                        min(speeds) <= p['reference_speed_m_s'] <= max(speeds)
+                        and min(angles) <= p['mean_angle_deg'] <= max(angles)
+                    ):
                         print(f"WARNING  {p['window_name']} outside calibration range.")
         except ValueError as error:
             print(f'WARNING  {error}')
@@ -102,18 +111,30 @@ def validation_details(points, curves):
             if not curve.speed_min <= speed <= curve.speed_max or speed <= 0:
                 reason = 'reference outside coverage'
                 status = reason if status == 'measured' else f'{status}, {reason}'
-        details.append(dict(name=point.get('window_name', '?'), speed=speed, prediction=prediction,
-                            status=status, error=None if prediction is None else prediction-speed))
+        details.append(
+            dict(
+                name=point.get('window_name', '?'),
+                speed=speed,
+                prediction=prediction,
+                status=status,
+                error=None if prediction is None else prediction - speed,
+            )
+        )
     return details
 
 
 def metrics(details):
     errors = [d['error'] for d in details if d['status'] == 'measured']
     n = len(errors)
-    return {'thick': dict(count=n, rejected_count=len(details)-n,
-                          rmse_m_s=math.sqrt(math.fsum(e*e for e in errors)/n) if n else None,
-                          bias_m_s=math.fsum(errors)/n if n else None,
-                          max_abs_error_m_s=max(map(abs, errors)) if n else None)}
+    return {
+        'thick': dict(
+            count=n,
+            rejected_count=len(details) - n,
+            rmse_m_s=math.sqrt(math.fsum(e * e for e in errors) / n) if n else None,
+            bias_m_s=math.fsum(errors) / n if n else None,
+            max_abs_error_m_s=max(map(abs, errors)) if n else None,
+        )
+    }
 
 
 def validation_report(points, curves):
@@ -124,8 +145,11 @@ def save_review(folder, result, curves, changes=(), fit_errors=None):
     details = validation_details(result['points'], curves)
     report = metrics(details)
     stats = report['thick']
-    lines = [f"Camera frames {len(result['camera'])}    Windows {len(result['windows'])}"
-             f"    Excluded {len(result['excluded'])}", window_table(result)]
+    lines = [
+        f"Camera frames {len(result['camera'])}    Windows {len(result['windows'])}"
+        f"    Excluded {len(result['excluded'])}",
+        window_table(result),
+    ]
     if changes:
         lines.append('Retrospective role changes. Treat validation as exploratory.')
         lines.extend(changes)
@@ -133,12 +157,22 @@ def save_review(folder, result, curves, changes=(), fit_errors=None):
         lines.extend(f'Cannot fit {plate}  {reason}' for plate, reason in fit_errors.items())
     curve = curves.get('thick')
     if curve:
-        lines.extend(['','Squared-speed interpolation, monotonic',
-                      f'{len(curve.angles)} levels, measured range {curve.speed_min:.3f} to {curve.speed_max:.3f} m/s'])
+        lines.extend(
+            [
+                '',
+                'Squared-speed interpolation, monotonic',
+                f'{len(curve.angles)} levels, measured range {curve.speed_min:.3f} to {curve.speed_max:.3f} m/s',
+            ]
+        )
         if curve.zero_segment_endpoint() is not None:
             lines.append(f'Estimated region 0 to {curve.speed_min:.3f} m/s')
-    lines.extend(['', 'Validation in m/s. Only measured rows contribute to accuracy statistics.',
-                  'Window             Actual Predicted   Error  Absolute   Abs %   Status'])
+    lines.extend(
+        [
+            '',
+            'Validation in m/s. Only measured rows contribute to accuracy statistics.',
+            'Window             Actual Predicted   Error  Absolute   Abs %   Status',
+        ]
+    )
     for d in details:
         error = d['error']
         values = '       --      --        --      --'
@@ -147,11 +181,15 @@ def save_review(folder, result, curves, changes=(), fit_errors=None):
             values = f"{d['prediction']:9.3f} {error:+7.3f} {abs(error):9.3f} {pct:>7}"
         lines.append(f"{d['name']:<17} {d['speed']:7.3f} {values}   {d['status']}")
     estimated = sum(d['status'].startswith('low-speed estimate') for d in details)
-    lines.append(f"Measured {stats['count']}    Estimated {estimated}    Other unscored {stats['rejected_count']-estimated}")
+    lines.append(
+        f"Measured {stats['count']}    Estimated {estimated}    Other unscored {stats['rejected_count']-estimated}"
+    )
     if stats['count']:
-        lines.append(f"RMSE {stats['rmse_m_s']:.3f}    Bias {stats['bias_m_s']:+.3f}"
-                     f"    Maximum absolute error {stats['max_abs_error_m_s']:.3f} m/s")
+        lines.append(
+            f"RMSE {stats['rmse_m_s']:.3f}    Bias {stats['bias_m_s']:+.3f}"
+            f"    Maximum absolute error {stats['max_abs_error_m_s']:.3f} m/s"
+        )
     else:
         lines.append('WARNING  No usable validation within measured coverage.')
-    (folder/'review.txt').write_text('\n'.join(lines)+'\n', encoding='utf-8')
+    (folder / 'review.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return report

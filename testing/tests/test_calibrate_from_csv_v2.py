@@ -11,12 +11,12 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import calibrate_from_csv
 from calibrate_from_csv import analyse_run, activate_analysis, analyse_validation_run
-from calibration_recording import sheet_identity
-from marker_profiles import profiles_from_payload
-from plate_calibration import load_bundle
-from reference_config import build_assembly_profile, make_reference_setup
-from sensor_config import load_setup, save_setup
-from sensor_runtime import check_session_zero
+from wind.assembly import sheet_identity
+from wind.marker_profiles import profiles_from_payload
+from wind.plate_calibration import load_bundle
+from wind.assembly import build_assembly_profile, make_reference_setup
+from wind.sensor_config import load_setup, save_setup
+from wind.sensor_runtime import check_session_zero
 from test_reference_config import profile_fixture
 
 
@@ -126,10 +126,10 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
                     self.assertAlmostEqual(window['std_angle_deg'], 2)
 
     def test_reviewed_curves_work_through_live_entry_point_and_realign_independently(self):
-        from plate_calibration import load_bundle
-        from reference_config import make_reference_setup
-        from reference_tracking import detect_reference_markers
-        from sensor_config import load_setup, tracking_config
+        from wind.plate_calibration import load_bundle
+        from wind.assembly import make_reference_setup
+        from wind.tracking import detect_reference_markers
+        from wind.sensor_config import load_setup, tracking_config
         from test_sensor_session_v2 import SingleFrameCamera
         from test_reference_tracking import assembly
         from wind_sensor import run_sensor
@@ -346,9 +346,9 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             self.assertEqual(manifest['uncovered_mps'][1], [9, 10])
             report=json.loads((analysis/'validation.json').read_text())
             self.assertEqual(report['thick']['count'],2)
-            from plate_calibration import load_bundle
-            from sensor_config import load_setup
-            from sensor_runtime import check_session_zero
+            from wind.plate_calibration import load_bundle
+            from wind.sensor_config import load_setup
+            from wind.sensor_runtime import check_session_zero
             setup = load_setup(run / 'setup.json')
             loaded = load_bundle(analysis / 'calibration.json', setup)
             self.assertTrue(all(check_session_zero(setup, loaded, curve)
@@ -362,7 +362,7 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             active=Path(root)/'active.json'
             activate_analysis(analysis,active,setup_path=run/'setup.json')
             setup=json.loads((run/'setup.json').read_text())
-            from reference_config import make_reference_setup
+            from wind.assembly import make_reference_setup
             geometry=dict(setup['session_geometry']);geometry['yellow']=list(geometry['yellow'])
             geometry['yellow'][0]+=2;geometry['red']=list(geometry['red']);geometry['red'][0]+=2
             moved=make_reference_setup(setup['profile'],geometry)

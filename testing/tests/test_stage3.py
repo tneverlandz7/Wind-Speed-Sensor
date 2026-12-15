@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import numpy as np
 import calibrate
-import calibration_recording as recording
-from reference_calibration import read_capture, read_windows
+from wind import calibration_recording as recording
+from wind.window_analysis import read_capture, read_windows
 from test_reference_config import profile_fixture
 from test_sensor_session_v2 import Camera, Request, RecordingClock
 
@@ -124,11 +124,11 @@ class StageThreeTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             redirect_stdout(io.StringIO()),
-            patch('calibration_recording.cv2.imshow'),
-            patch('calibration_recording.cv2.destroyAllWindows'),
-            patch('calibration_recording.cv2.getWindowProperty', return_value=1),
-            patch('calibration_recording.cv2.waitKey', side_effect=[-1, -1, ord('Q')]),
-            patch('calibration_recording.time.monotonic', side_effect=iter(range(100))),
+            patch('wind.calibration_recording.cv2.imshow'),
+            patch('wind.calibration_recording.cv2.destroyAllWindows'),
+            patch('wind.calibration_recording.cv2.getWindowProperty', return_value=1),
+            patch('wind.calibration_recording.cv2.waitKey', side_effect=[-1, -1, ord('Q')]),
+            patch('wind.calibration_recording.time.monotonic', side_effect=iter(range(100))),
         ):
             run = record(tmp, ['zero', 'end', 'cal 2'], preview=True)
             self.assertEqual(read_capture(run)[0]['state'], 'interrupted')
@@ -157,9 +157,9 @@ class StageThreeTests(unittest.TestCase):
         before = json.dumps(original)
         controls = dict(original['controls'], ExposureTime=2000)
         with (
-            patch('sensor_setup.adjust_camera', return_value=controls),
+            patch('wind.startup.adjust_camera', return_value=controls),
             patch(
-                'sensor_setup.acquire_run_alignment',
+                'wind.startup.acquire_run_alignment',
                 side_effect=[ValueError('missing'), ValueError('missing'), None],
             ) as align,
             patch('builtins.input', side_effect=['', 'b']),
@@ -176,7 +176,7 @@ class StageThreeTests(unittest.TestCase):
             self.assertEqual(read_capture(path)[1]['controls']['ExposureTime'], 2000)
 
     def test_preview_reports_stats_without_mutating_measurements(self):
-        from calibration_preview import recording_preview
+        from wind.calibration_preview import recording_preview
 
         frame = np.zeros((800, 900, 3), np.uint8)
         stats = recording.WindowStats()

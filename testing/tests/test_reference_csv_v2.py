@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reference_calibration import AnalysisSettings, read_windows, select_calibration_plate
+from wind.window_analysis import AnalysisSettings, read_windows, select_calibration_plate
 
 
 class VersionTwoCalibrationTests(unittest.TestCase):

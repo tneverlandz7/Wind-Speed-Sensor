@@ -8,8 +8,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from marker_profiles import MarkerProfiles
-from rectangular_marker import learn_marker_template
+from wind.marker_profiles import MarkerProfiles
+from wind.rectangular_marker import learn_marker_template
 
 
 def assembly():
@@ -39,8 +39,8 @@ class ReferenceTests(unittest.TestCase):
         self.assertTrue(result.plates['thick'].valid)
 
     def api(self):
-        self.assertIsNotNone(importlib.util.find_spec('reference_tracking'),'shared detector missing')
-        import reference_tracking
+        self.assertIsNotNone(importlib.util.find_spec('wind.tracking'),'shared detector missing')
+        from wind import tracking as reference_tracking
         return reference_tracking
 
     def test_fixed_reference_failure(self):
