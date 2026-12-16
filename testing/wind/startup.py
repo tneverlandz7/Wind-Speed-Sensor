@@ -226,7 +226,7 @@ def capture_reference_alignment(
     return refs, ratios
 
 
-def acquire_run_alignment(camera, setup, *, preview, run_profiles=None):
+def acquire_run_alignment(camera, setup, *, preview, run_profiles=None, warn_area_change=False):
     config = tracking_config(setup)
     frame_size = setup['profile']['shared']['camera']['frame_size']
     print('Checking orange and red references. Keep the camera still.')
@@ -236,18 +236,18 @@ def acquire_run_alignment(camera, setup, *, preview, run_profiles=None):
         frame_size,
         preview=preview,
         expected_areas=config.fixed_area_ratios,
-        warn_area_change=run_profiles is not None,
+        warn_area_change=warn_area_change,
     )
     active = realign_reference_setup(setup, centres)
     print(f"Reference alignment {'verified' if active is setup else 'updated for this run'}.")
     return active
 
 
-def prepare_run(camera, setup, preview, *, run_profiles=None):
-    """Only live measurement supplies a private copy of the colour profiles."""
-    live = {} if run_profiles is None else {'run_profiles': run_profiles}
+def prepare_run(camera, setup, preview, *, run_profiles=None, warn_area_change=False):
+    """Keep colour edits across retries without modifying the saved setup."""
+    alignment = dict(run_profiles=run_profiles, warn_area_change=warn_area_change)
     if not preview:
-        return acquire_run_alignment(camera, setup, preview=False, **live)
+        return acquire_run_alignment(camera, setup, preview=False, **alignment)
     profiles = tracking_config(setup).profiles
     controls = setup['controls']
     while True:
@@ -261,7 +261,7 @@ def prepare_run(camera, setup, preview, *, run_profiles=None):
             active = setup
         while True:
             try:
-                return acquire_run_alignment(camera, active, preview=True, **live)
+                return acquire_run_alignment(camera, active, preview=True, **alignment)
             except ValueError as error:
                 print(error)
                 key = input('Enter retry alignment | B camera controls | Q quit: ').strip().lower()

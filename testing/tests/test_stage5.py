@@ -34,7 +34,7 @@ class StartupTests(unittest.TestCase):
             self.assertIs(live.prepare_run(None, setup, False), setup)
             with self.assertRaises(startup.CaptureCancelled):
                 live.prepare_run(None, setup, True)
-            align.assert_called_once_with(None, setup, preview=False)
+            align.assert_called_once_with(None, setup, preview=False, run_profiles=None, warn_area_change=False)
 
     def test_live_uses_active_geometry_and_stops_camera(self):
         setup, bundle = fixture()
@@ -49,7 +49,7 @@ class StartupTests(unittest.TestCase):
             camera.__exit__ = Mock(return_value=False)
             live.main(serial_enabled=False)
             profiles = run.call_args.kwargs['run_profiles']
-            prep.assert_called_once_with(camera, setup, preview=True, run_profiles=profiles)
+            prep.assert_called_once_with(camera, setup, preview=True, run_profiles=profiles, warn_area_change=True)
             self.assertIsNotNone(profiles)
             self.assertTrue(run.call_args.kwargs['fixed_references'])
             camera.stop.assert_called_once()

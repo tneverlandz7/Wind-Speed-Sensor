@@ -8,7 +8,7 @@ import cv2
 from wind.assembly import THICK_PLATE_MM, sheet_identity
 from wind.calibration_preview import TerminalCommands
 from wind.calibration_recording import run_recording
-from wind.sensor_config import RUNS_DIR, load_setup
+from wind.sensor_config import RUNS_DIR, load_setup, tracking_config
 from wind.sensor_runtime import start_camera
 from wind.startup import prepare_run
 
@@ -30,7 +30,8 @@ def main(preview=True):
     with Picamera2() as camera:
         try:
             start_camera(camera, setup)
-            active = prepare_run(camera, setup, preview)
+            run_profiles = tracking_config(setup).profiles
+            active = prepare_run(camera, setup, preview, run_profiles=run_profiles)
             print('Reference alignment verified.')
             print(
                 f"Setup {active['setup_id'][:12]} | Cropping {'ON' if active['crop_enabled'] else 'OFF'}"
@@ -43,6 +44,7 @@ def main(preview=True):
                 preview=preview,
                 command_source=commands.poll,
                 fixed_references=True,
+                run_profiles=run_profiles,
             )
         finally:
             camera.stop()

@@ -171,6 +171,7 @@ def run_recording(
     identity=None,
     *,
     fixed_references=False,
+    run_profiles=None,
 ):
     sheet_id = sheet_identity(sheet_profile)
     epoch_clock = FrameEpochClock() if epoch_clock is None else epoch_clock
@@ -200,6 +201,8 @@ def run_recording(
     )
     write_json(folder / 'run.json', metadata)
     session = SensorSession(camera, setup, epoch_clock=epoch_clock, fixed_references=fixed_references)
+    if run_profiles is not None:
+        session.config.profiles = run_profiles
     session.report_performance = False
     display_at = check_at = 0.0
     windows = None

@@ -93,6 +93,46 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertEqual(row['red_x'], 200)
         self.assertAlmostEqual(row['thick_reference_angle_deg'], -90)
 
+    def test_recorder_uses_temporary_masks_for_alignment_and_csv_only(self):
+        import calibrate
+
+        setup = profile_fixture()
+        original = json.dumps(setup)
+        camera = SingleFrameCamera()
+        camera.frame = assembly()
+        camera.stop = lambda: None
+
+        def adjust(camera, profiles, controls, *, saved_roles):
+            self.assertEqual(saved_roles, profiles.roles)
+            profiles.green = replace(profiles.green, lower=(70, 100, 100))
+            profiles.red = replace(profiles.red, min_area=17)
+            return controls
+
+        def align(camera, profiles, size, **options):
+            self.assertEqual(profiles.red.min_area, 17)
+            self.assertFalse(options['warn_area_change'])
+            return setup['session_geometry'], {}
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(sys.modules, picamera2=SimpleNamespace(Picamera2=lambda: nullcontext(camera))),
+            patch('calibrate.RUNS_DIR', Path(folder)),
+            patch('calibrate.load_setup', return_value=setup),
+            patch('calibrate.sys.stdin.isatty', return_value=True),
+            patch('calibrate.start_camera'),
+            patch('calibrate.cv2.destroyAllWindows'),
+            patch('calibrate.TerminalCommands', return_value=SimpleNamespace(poll=lambda: 'stop')),
+            patch('wind.calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
+            patch('wind.calibration_recording.FrameEpochClock', RecordingClock),
+            patch('wind.startup.adjust_camera', side_effect=adjust),
+            patch('wind.startup.capture_reference_alignment', side_effect=align),
+        ):
+            run = calibrate.main()
+            with (run / 'readings.csv').open(newline='') as stream:
+                self.assertEqual(next(csv.DictReader(stream))['thick_status'], 'not_visible')
+            self.assertEqual(json.loads((run / 'setup.json').read_text()), json.loads(original))
+            self.assertEqual(json.dumps(setup), original)
+
     def test_calibration_entry_records_angles_and_snapshot_after_startup_realignment(self):
         import calibrate
 

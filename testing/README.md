@@ -237,7 +237,11 @@ python calibrate.py
 Compare the Pi clock with the laptop. Press **Enter** when the saved camera
 settings look good and have settled. For different lighting, use **A** for
 automatic exposure and white balance, **L** to lock, adjust gain or exposure
-if needed, then **Enter**. Colour thresholds and cleanup stay fixed. Setup
+if needed, then **Enter**. During startup, including automatic adjustment,
+select **1** green, **2** orange or **3** red to tune HSV, minimum area,
+cleanup and gap closing. **R** restores the selected colour from setup.
+Edits apply to alignment and the entire recording, including zero windows.
+They survive retries but are never written to the setup or run snapshot. Setup
 automatically locates orange and red and realigns the crop. If alignment
 fails, retry with **Enter** or type **B** in the terminal to return to framing.
 Camera adjustments and alignment are saved only in the recording's `setup.json`.

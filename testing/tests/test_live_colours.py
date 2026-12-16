@@ -76,11 +76,11 @@ class LiveColourTests(unittest.TestCase):
         with patch('wind.startup.capture_stable_angles',side_effect=batch), redirect_stdout(io.StringIO()) as out:
             with self.assertRaisesRegex(ValueError,'reference area changed'):
                 startup.prepare_run(None,self.setup,False)
-            startup.prepare_run(None,self.setup,False,run_profiles=self.profiles)
+            startup.prepare_run(None,self.setup,False,run_profiles=self.profiles,warn_area_change=True)
             self.assertIn('WARNING',out.getvalue())
             self.profiles.red = replace(self.profiles.red,lower=(25,100,100),upper=(26,255,255))
             with self.assertRaisesRegex(ValueError,'stable'):
-                startup.prepare_run(None,self.setup,False,run_profiles=self.profiles)
+                startup.prepare_run(None,self.setup,False,run_profiles=self.profiles,warn_area_change=True)
 
     def test_green_exclusion_is_temporary_and_never_written(self):
         self.profiles.green = replace(self.profiles.green,lower=(70,100,100))
