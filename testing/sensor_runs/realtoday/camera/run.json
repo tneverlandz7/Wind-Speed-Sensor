@@ -1,0 +1,223 @@
+{
+  "schema_version": 3,
+  "run_id": "derived-dec17-dec16-dec11",
+  "state": "complete",
+  "setup_id": "05414a66c2e18cd2b66000d2060788c00a6b980e24dff5411ec98f5a38a7c960",
+  "sheet": {
+    "name": "thick plate",
+    "plates": {
+      "thick": [
+        70,
+        60,
+        3
+      ]
+    }
+  },
+  "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+  "calibration_ranges": {
+    "overall_min_mps": 0.0,
+    "overall_max_mps": 10.0
+  },
+  "pi_boot_id": "derived-three-boot-timeline",
+  "pi_hostname": "raspberrypi",
+  "timing_method": "Derived replay, not one continuous measurement. See derivation.",
+  "clock_anchor": {
+    "epoch_ns": 1797500857172987349,
+    "boot_ns": 130446975524,
+    "offset_ns": 1797500726726011825,
+    "uncertainty_s": 1.9075e-06
+  },
+  "started_epoch_s": 1797500857.1598487,
+  "sample_count": 40293,
+  "last_frame_epoch_s": 1797501590.2892637,
+  "first_frame_epoch_s": 1797500857.1598487,
+  "ended_epoch_s": 1797501590.351377,
+  "final_clock_anchor": {
+    "epoch_ns": 1797501590351376945,
+    "boot_ns": 863625364111,
+    "offset_ns": 1797500726726012834,
+    "uncertainty_s": 1.148e-06
+  },
+  "derivation": {
+    "sources": [
+      {
+        "label": "17Dec",
+        "folder": "calibration_capture_20261217T094737_78s0zyzg",
+        "reference": "T4-real_20261217_094839_vdas.csv",
+        "original_run": {
+          "schema_version": 3,
+          "run_id": "1ea3971bc7104d13950817ed1b25c860",
+          "state": "complete",
+          "setup_id": "05414a66c2e18cd2b66000d2060788c00a6b980e24dff5411ec98f5a38a7c960",
+          "sheet": {
+            "name": "thick plate",
+            "plates": {
+              "thick": [
+                70,
+                60,
+                3
+              ]
+            }
+          },
+          "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+          "calibration_ranges": {
+            "overall_min_mps": 0.0,
+            "overall_max_mps": 10.0
+          },
+          "pi_boot_id": "113f4d8f-d0cc-4534-a312-3f202060787a",
+          "pi_hostname": "raspberrypi",
+          "timing_method": "First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch",
+          "clock_anchor": {
+            "epoch_ns": 1797500857172987349,
+            "boot_ns": 130446975524,
+            "offset_ns": 1797500726726011825,
+            "uncertainty_s": 1.9075e-06
+          },
+          "started_epoch_s": 1797500857.1598487,
+          "sample_count": 27546,
+          "last_frame_epoch_s": 1797501192.7629309,
+          "first_frame_epoch_s": 1797500857.1598487,
+          "ended_epoch_s": 1797501192.8077385,
+          "final_clock_anchor": {
+            "epoch_ns": 1797501192807738532,
+            "boot_ns": 466081726567,
+            "offset_ns": 1797500726726011965,
+            "uncertainty_s": 1.713e-06
+          }
+        },
+        "zero_deg": 90.5610250634303,
+        "angle_offset_deg": 0.0,
+        "epoch_offset_s": 0,
+        "sensor_offset_ns": 0,
+        "frames": 27546,
+        "vdas_rows": 1112,
+        "sha256": {
+          "readings.csv": "e2554f7e89c19c3b128ead13a220162e443ea3c330a19ec77a7758c739c656a6",
+          "windows.csv": "1bbafd44e537ae2ca152a5c78243cda823dc33665467c692337b4eb16930ac44",
+          "setup.json": "6908e4dabab2077c40f0784a88ee9cc54767ac5be643fab8387eff6fffaad3ac",
+          "run.json": "352a52603e75224deb1c38ac653b15970e546ef9d57d71b0635b78eb1e6ea939",
+          "T4-real_20261217_094839_vdas.csv": "dd19170ef61f10bb12f42089cd9fa16fb1459e9f854447d9840e9f8f9cc8694f"
+        }
+      },
+      {
+        "label": "16Dec",
+        "folder": "calibration_capture_20261216",
+        "reference": "T4-real_20261216_161258_vdas.csv",
+        "original_run": {
+          "schema_version": 3,
+          "run_id": "466d1d40c7074b8d8c2e4e89e13b22d7",
+          "state": "complete",
+          "setup_id": "a5abe197cc63ed2a3d61ae09b8a4e0275fccb67c1a97bfc8cddfa0159c478e14",
+          "sheet": {
+            "name": "thick plate",
+            "plates": {
+              "thick": [
+                70,
+                60,
+                3
+              ]
+            }
+          },
+          "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+          "calibration_ranges": {
+            "overall_min_mps": 0.0,
+            "overall_max_mps": 10.0
+          },
+          "pi_boot_id": "883289e6-2085-4142-a0bd-20d50ce53e27",
+          "pi_hostname": "raspberrypi",
+          "timing_method": "First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch",
+          "clock_anchor": {
+            "epoch_ns": 1797437556664423039,
+            "boot_ns": 1089620528347,
+            "offset_ns": 1797436467043894692,
+            "uncertainty_s": 2.8985e-06
+          },
+          "started_epoch_s": 1797437556.6469238,
+          "sample_count": 8852,
+          "last_frame_epoch_s": 1797437666.2860677,
+          "first_frame_epoch_s": 1797437556.6469238,
+          "ended_epoch_s": 1797437666.3212292,
+          "final_clock_anchor": {
+            "epoch_ns": 1797437666321229320,
+            "boot_ns": 1199277333924,
+            "offset_ns": 1797436467043895396,
+            "uncertainty_s": 1.6575e-06
+          }
+        },
+        "zero_deg": 91.58922827678492,
+        "angle_offset_deg": -1.0282032133546295,
+        "epoch_offset_s": 63660,
+        "sensor_offset_ns": -599682117133,
+        "frames": 8852,
+        "vdas_rows": 364,
+        "sha256": {
+          "readings.csv": "a7e639109da88af94ebc78f69094f7c7c819654c9208231e45d69f0490b8ce8f",
+          "windows.csv": "f0bf0f1a01a24cf079edcb0be3dfc5189a0891079931bcc9a89719e16c0b61c8",
+          "setup.json": "f8beb67982c44c133859b80a1c35223334f2178a0adbf186f9928b710fa1bdd7",
+          "run.json": "1115b65300bf26590273608ee8dc8da550ff79af33853e5898ab5270bbb3327b",
+          "T4-real_20261216_161258_vdas.csv": "71f461d87cc1da799143af3b1a2d2cb7f88412af53bca87e3aa0fe1f7f7c7f79"
+        }
+      },
+      {
+        "label": "11Dec",
+        "folder": "test",
+        "reference": "decelevrunfromwindreal.csv",
+        "original_run": {
+          "schema_version": 3,
+          "run_id": "248f624fb52c4eddb7d70cecb2efadd4",
+          "state": "complete",
+          "setup_id": "16449bf3d2c9981c9aed194b0d153cb0f2ac4d607e2104b3fb93542f69d56e93",
+          "sheet": {
+            "name": "thick plate",
+            "plates": {
+              "thick": [
+                70,
+                60,
+                3
+              ]
+            }
+          },
+          "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+          "calibration_ranges": {
+            "overall_min_mps": 0.0,
+            "overall_max_mps": 10.0
+          },
+          "pi_boot_id": "f53b7ca1-4739-4e28-b15c-23ba34058c0b",
+          "pi_hostname": "raspberrypi",
+          "timing_method": "First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch",
+          "clock_anchor": {
+            "epoch_ns": 1796992952692896104,
+            "boot_ns": 446382027380,
+            "offset_ns": 1796992506310868724,
+            "uncertainty_s": 2.6945e-06
+          },
+          "started_epoch_s": 1796992952.6776557,
+          "sample_count": 3895,
+          "last_frame_epoch_s": 1796993180.2892637,
+          "first_frame_epoch_s": 1796992952.6776557,
+          "ended_epoch_s": 1796993180.351377,
+          "final_clock_anchor": {
+            "epoch_ns": 1796993180351376945,
+            "boot_ns": 674040507212,
+            "offset_ns": 1796992506310869733,
+            "uncertainty_s": 1.148e-06
+          }
+        },
+        "zero_deg": 93.02572783887115,
+        "angle_offset_deg": -2.4647027754408555,
+        "epoch_offset_s": 508410,
+        "sensor_offset_ns": 189584856899,
+        "frames": 3895,
+        "vdas_rows": 695,
+        "sha256": {
+          "readings.csv": "640408d853bae5d131fa093dd1413a0c9322552a458f7cda4b789666cd76ec1d",
+          "windows.csv": "8bbfe2ece33d14c72fb82236e5da4510a62a832b27279cc1bf9584cc43d95322",
+          "setup.json": "e00751dbeab9fba08ab393785bea9d75f5f05bc00e8f823bf80481108cecf09c",
+          "run.json": "e0e39f91a63bf979d0924bfd5ddcbe8c40fb531c8e9a583f2b16008257517ee4",
+          "decelevrunfromwindreal.csv": "797f1956bfc3fc3c571d04fca78a975a0c797d1d31a7f6dcec8c49e57069b141"
+        }
+      }
+    ],
+    "description": "Original 17 Dec setup and zero. Earlier camera angles shifted by the difference between trimmed zeros. Same time shift for each camera and VDAS pair. Sensor clocks rebased onto first clock. Relative VDAS time measured from first camera frame. Original pixel coordinates retained. 17 Dec 5 ramp and 16 Dec 1 ambiguous reference omitted from window selection only. Historical nonzero windows reserved for validation."
+  }
+}

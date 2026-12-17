@@ -1,0 +1,320 @@
+{
+  "version": 3,
+  "angle_convention": "shared_pivot_reference_v1",
+  "profile": {
+    "shared": {
+      "version": 3,
+      "angle_convention": "shared_pivot_reference_v1",
+      "camera": {
+        "frame_size": [
+          1332,
+          990
+        ],
+        "sensor": {
+          "output_size": [
+            1332,
+            990
+          ],
+          "bit_depth": 10
+        },
+        "frame_duration_us": 8333,
+        "controls": {
+          "ExposureTime": 8147,
+          "AnalogueGain": 4.079681396484375,
+          "ColourGains": [
+            2.516890525817871,
+            2.145968198776245
+          ]
+        }
+      },
+      "physical_assembly": {
+        "thick_plate_mm": [
+          70,
+          60,
+          3
+        ]
+      },
+      "fixed_roles": {
+        "yellow": {
+          "lower": [
+            8,
+            205,
+            179
+          ],
+          "upper": [
+            56,
+            255,
+            255
+          ],
+          "min_area": 1176,
+          "cleanup": true,
+          "close_gap": 10
+        },
+        "red": {
+          "lower": [
+            165,
+            104,
+            127
+          ],
+          "upper": [
+            8,
+            255,
+            255
+          ],
+          "min_area": 1176,
+          "cleanup": true,
+          "close_gap": 9
+        }
+      },
+      "fixed_area_ratios": {
+        "yellow": 0.17064906285715625,
+        "red": 0.1682286994316522
+      },
+      "shared_id": "15cdba34e397b61f24af8d082ba8e375440fa557a6faad9289a2f4e299d22966"
+    },
+    "plates": {
+      "thick": {
+        "plate": "thick",
+        "marker_role": "green",
+        "marker_dimensions_mm": {
+          "width": 10,
+          "height": 5
+        },
+        "dimensions_verified": false,
+        "colour": {
+          "lower": [
+            35,
+            100,
+            100
+          ],
+          "upper": [
+            85,
+            255,
+            255
+          ],
+          "min_area": 100,
+          "cleanup": false,
+          "close_gap": 0
+        },
+        "template": {
+          "corners": [
+            [
+              2.894013136186795,
+              0.11926464478108638
+            ],
+            [
+              2.8838643323463335,
+              -0.0750143240613212
+            ],
+            [
+              3.7309484841241236,
+              -0.11926463874728623
+            ],
+            [
+              3.741097287578409,
+              0.07501432480920661
+            ]
+          ],
+          "radius_ratio": 3.312480823554559,
+          "area_ratio": 0.165019732162124,
+          "sweep_deg": [
+            -180.0,
+            180.0
+          ],
+          "visible_outline": [
+            [
+              2.9055272284620615,
+              0.11806436725104753
+            ],
+            [
+              3.631357132325123,
+              0.07386076445258662
+            ],
+            [
+              3.731187658111614,
+              -0.11468638052375706
+            ],
+            [
+              2.8921251651839004,
+              -0.07544585807950242
+            ]
+          ]
+        }
+      }
+    },
+    "plate_ids": {
+      "thick": "997ed2dff6d0f49818c217f85cf286e1d7b0b9675012a69cdad6cab3530c9742"
+    },
+    "roles": {
+      "green": {
+        "lower": [
+          35,
+          100,
+          100
+        ],
+        "upper": [
+          85,
+          255,
+          255
+        ],
+        "min_area": 100,
+        "cleanup": false,
+        "close_gap": 0
+      },
+      "yellow": {
+        "lower": [
+          8,
+          205,
+          179
+        ],
+        "upper": [
+          56,
+          255,
+          255
+        ],
+        "min_area": 1176,
+        "cleanup": true,
+        "close_gap": 10
+      },
+      "red": {
+        "lower": [
+          165,
+          104,
+          127
+        ],
+        "upper": [
+          8,
+          255,
+          255
+        ],
+        "min_area": 1176,
+        "cleanup": true,
+        "close_gap": 9
+      }
+    },
+    "profile_id": "720a3f7bebebae2715122c419bcca198adf4fb9794c65498af6d3903ad1b066a"
+  },
+  "profile_id": "720a3f7bebebae2715122c419bcca198adf4fb9794c65498af6d3903ad1b066a",
+  "plate_ids": {
+    "thick": "997ed2dff6d0f49818c217f85cf286e1d7b0b9675012a69cdad6cab3530c9742"
+  },
+  "controls": {
+    "ExposureTime": 8147,
+    "AnalogueGain": 4.079681396484375,
+    "ColourGains": [
+      2.516890525817871,
+      2.145968198776245
+    ]
+  },
+  "plates": {
+    "thick": {
+      "plate": "thick",
+      "marker_role": "green",
+      "marker_dimensions_mm": {
+        "width": 10,
+        "height": 5
+      },
+      "dimensions_verified": false,
+      "colour": {
+        "lower": [
+          35,
+          100,
+          100
+        ],
+        "upper": [
+          85,
+          255,
+          255
+        ],
+        "min_area": 100,
+        "cleanup": false,
+        "close_gap": 0
+      },
+      "template": {
+        "corners": [
+          [
+            2.894013136186795,
+            0.11926464478108638
+          ],
+          [
+            2.8838643323463335,
+            -0.0750143240613212
+          ],
+          [
+            3.7309484841241236,
+            -0.11926463874728623
+          ],
+          [
+            3.741097287578409,
+            0.07501432480920661
+          ]
+        ],
+        "radius_ratio": 3.312480823554559,
+        "area_ratio": 0.165019732162124,
+        "sweep_deg": [
+          -180.0,
+          180.0
+        ],
+        "visible_outline": [
+          [
+            2.9055272284620615,
+            0.11806436725104753
+          ],
+          [
+            3.631357132325123,
+            0.07386076445258662
+          ],
+          [
+            3.731187658111614,
+            -0.11468638052375706
+          ],
+          [
+            2.8921251651839004,
+            -0.07544585807950242
+          ]
+        ]
+      }
+    }
+  },
+  "calibration_ranges": {
+    "overall_min_mps": 0.0,
+    "overall_max_mps": 10.0
+  },
+  "session_geometry": {
+    "yellow": [
+      637.279217040875,
+      417.8903411426223
+    ],
+    "red": [
+      532.3251744814705,
+      416.3174977869578
+    ],
+    "roi": [
+      0,
+      0,
+      1332,
+      990
+    ],
+    "roi_corners": [
+      [
+        4.663017822375824,
+        2.685322328147563
+      ],
+      [
+        -6.085854032100928,
+        3.177167096139208
+      ],
+      [
+        -6.451414332635259,
+        -4.811859282188108
+      ],
+      [
+        4.297457521841493,
+        -5.3037040501797525
+      ]
+    ]
+  },
+  "crop_enabled": false,
+  "setup_id": "05414a66c2e18cd2b66000d2060788c00a6b980e24dff5411ec98f5a38a7c960",
+  "alignment_id": "7ec26b4b1f90ca03c0de413a4637742db883368ae1275ce91a5466308881ef11"
+}
