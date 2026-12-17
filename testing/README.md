@@ -400,8 +400,10 @@ Orange and red are aligned once, then only green is tracked. Restart after
 moving the camera or pillar. If the setup lacks matching zero evidence,
 stop the airflow, wait for the plate to settle and press **Z** in the preview.
 This also works mid-run. A two-second check needs at least 10 valid frames,
-90% validity, angular SD at most 1° and a resting angle within 5° of the
-calibration zero. A failed or cancelled check suspends speed until a new
+90% validity and angular SD at most 1°. Pressing **Z** sets the resting angle
+for this run only. Offsets over 5° from calibration trigger a warning.
+Offset alone never blocks a live zero. Startup still applies
+the 5° limit to saved evidence. A failed or cancelled check suspends speed until a new
 check passes. With SHOW_PREVIEW disabled, saved controls and automatic
 alignment still apply. Use the preview to obtain a required zero.
 

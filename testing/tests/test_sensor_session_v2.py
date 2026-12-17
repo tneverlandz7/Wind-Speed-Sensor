@@ -177,7 +177,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         curve = PlateCurve('thick', setup['plate_ids']['thick'], -95, (2, 8), (2, 8), 2, 8)
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={'thick': curve})
-        angles = iter((None, -94, None, -92))
+        angles = iter((None, -94, None, -92, -83.06))
 
         def zero_samples(camera, observe, title, **kwargs):
             self.assertEqual(kwargs.get('duration'), 2)
@@ -190,9 +190,10 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('wind_sensor.render_observation'),
             patch('wind_sensor.cv2.imshow'),
             patch('wind_sensor.cv2.getWindowProperty', return_value=1),
-            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzzzq')),
+            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzzzzq')),
             patch('wind_sensor.cv2.destroyAllWindows'),
             patch('wind.startup.capture_stable_angles', side_effect=zero_samples),
+            patch('builtins.print') as messages,
         ):
             path = run_sensor(camera, setup, bundle, folder, fixed_references=True,
                               publish_speed=published.append)
@@ -204,9 +205,11 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertAlmostEqual(speeds[2], math.sqrt(24))
         self.assertIsNone(speeds[3])  # A failed repeat check disarms the previous zero.
         self.assertEqual(speeds[4], 2.0)
-        self.assertEqual([speed for speed in published if speed is not None], [speeds[2], speeds[4]])
+        self.assertIsNotNone(speeds[5])
+        messages.assert_any_call('Warning: run zero is +11.94 deg from calibration. Verify airflow is off and the plate is at rest.')
+        self.assertEqual([speed for speed in published if speed is not None], [speeds[2], speeds[4], speeds[5]])
         self.assertIsNone(published[-1])  # Disarm on exit.
-        self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -92)
+        self.assertAlmostEqual(saved['zero_checks']['thick']['mean_angle_deg'], -83.06)
         self.assertEqual(saved['zero_checks']['thick']['valid_count'], 10)
         self.assertTrue(saved['zero_checks']['thick']['quality_ok'])
         self.assertNotIn('zero_checks', setup)

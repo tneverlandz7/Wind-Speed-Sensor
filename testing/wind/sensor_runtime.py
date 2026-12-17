@@ -38,9 +38,10 @@ CSV_FIELDS = (
 MODEL_FIELDS = ('thick_wind_speed_m_s', 'thick_model_status')
 LIVE_ZERO_DURATION_SECONDS = 2.0
 LIVE_ZERO_MIN_SAMPLES = 10
+ZERO_OFFSET_WARNING_DEG = 5.0
 
 
-def check_session_zero(setup, bundle, curve):
+def check_session_zero(setup, bundle, curve, *, live_rezero=False):
     """Check current zero evidence without shifting the calibrated baseline."""
     check = setup.get('zero_checks', {}).get(curve.plate)
     calibration = bundle.get('zero_evidence', {}).get(curve.plate)
@@ -88,7 +89,10 @@ def check_session_zero(setup, bundle, curve):
         and 0 <= std <= 1
         and type(angle) in (int, float)
         and math.isfinite(angle)
-        and abs(angular_difference(angle, curve.baseline_angle)) <= 5
+        and (
+            (live_rezero and short_live_check)
+            or abs(angular_difference(angle, curve.baseline_angle)) <= ZERO_OFFSET_WARNING_DEG
+        )
     )
 
 

@@ -17,6 +17,7 @@ from wind.sensor_io import new_run_folder, write_json
 from wind.sensor_runtime import (
     CSV_FIELDS,
     MODEL_FIELDS,
+    ZERO_OFFSET_WARNING_DEG,
     SensorSession,
     apply_plate_models,
     check_session_zero,
@@ -226,20 +227,20 @@ def run_sensor(
                             interval = Performance(last_status_at)
                         curve = curves['thick']
                         checks = dict(setup.get('zero_checks', {}), thick=evidence)
-                        passed = check_session_zero(dict(setup, zero_checks=checks), {}, curve)
+                        passed = check_session_zero(dict(setup, zero_checks=checks), {}, curve, live_rezero=True)
                         setup['zero_checks'] = checks
                         write_json(folder / 'setup.json', setup)
+                        mean = evidence['mean_angle_deg']
+                        delta = angular_difference(mean, curve.baseline_angle) if mean is not None else None
                         if passed:
+                            if abs(delta) > ZERO_OFFSET_WARNING_DEG:
+                                print(f"Warning: run zero is {delta:+.2f} deg from calibration. "
+                                      "Verify airflow is off and the plate is at rest.")
                             baselines['thick'] = evidence['mean_angle_deg']
                             zero_ready['thick'] = True
                             print(f"Run zero set to {baselines['thick']:+.2f} deg.")
                         else:
-                            mean = evidence['mean_angle_deg']
-                            offset = (
-                                'unavailable'
-                                if mean is None
-                                else f"{angular_difference(mean, curve.baseline_angle):+.2f} deg"
-                            )
+                            offset = 'unavailable' if delta is None else f"{delta:+.2f} deg"
                             print(
                                 f"Zero check failed. Valid frames {evidence['valid_count']}/{evidence['sample_count']}, "
                                 f"angle standard deviation {evidence['std_angle_deg']}, offset {offset}. Press z to retry."
