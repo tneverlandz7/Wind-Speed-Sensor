@@ -144,7 +144,7 @@ def render_observation(frame, result, setup, row, message='', *, live=None):
         )
         cv2.putText(
             heading,
-            f'Serial {serial}    Uncertainty {uncertainty:.3f} m/s (provisional)',
+            f'Serial {serial}    Uncertainty {uncertainty:.3f} m/s',
             (10, 57),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.56,

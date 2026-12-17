@@ -5,7 +5,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, MagicMock
 
 from test_sensor_session_v2 import Camera, SingleFrameCamera, assembly, profile_fixture, PlateCurve
 from wind import startup
@@ -36,6 +36,19 @@ class StartupTests(unittest.TestCase):
                 live.prepare_run(None, setup, True)
             align.assert_called_once_with(None, setup, preview=False, run_profiles=None, warn_area_change=False)
 
+    def test_live_serial_uses_green_uncertainty(self):
+        setup, bundle = fixture()
+        with patch.dict(sys.modules, picamera2=MagicMock()), \
+             patch.object(live, 'load_setup', return_value=setup), \
+             patch.object(live, 'load_bundle', return_value=bundle), \
+             patch.object(live, 'start_camera'), patch.object(live, 'FrameEpochClock'), \
+             patch.object(live, 'prepare_run', return_value=setup), \
+             patch.object(live, 'run_sensor'), patch.object(live.cv2, 'destroyAllWindows'), \
+             patch.object(live, 'live_serial') as output:
+            live.main()
+            output.assert_called_once_with(0.561, interpolation_delay_s=0.2)
+            self.assertEqual(serial.encode_reading(12.4, output.call_args.args[0]), b'12.400,0.561\n')
+
     def test_live_uses_active_geometry_and_stops_camera(self):
         setup, bundle = fixture()
         camera = Mock()
@@ -64,6 +77,7 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual(summary['processed_frames'], 1)
             self.assertEqual(summary['valid_detections'], 1)
             self.assertEqual(summary['serial']['status'], 'offline')
+            self.assertEqual(summary['uncertainty_m_s'], 0.561)
             with path.open() as stream:
                 self.assertEqual(next(csv.reader(stream)),list(live.CSV_FIELDS + live.MODEL_FIELDS))
 

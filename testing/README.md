@@ -429,8 +429,12 @@ repeated values when the interpolation buffer runs out of newer samples.
 ## Send live readings to the Wind Tunnel Logger
 
 The sender targets 200 lines/s at 115200 baud on /dev/ttyAMA0.
-Each line is `speed,uncertainty` in m/s with three decimals. **0.500 m/s
-is a placeholder** until further validation. Use Logger 1.1.0 or newer.
+Each line is `speed,uncertainty` in m/s with three decimals. The fixed live estimate
+of **0.561 m/s** is the sample standard deviation of 826 camera-minus-VDAS
+errors from the 17 December green curve replay, using the 200 ms delay
+and 2–10 m/s reference readings outside trimmed calibration and zero
+intervals. New performance.json files record it as `uncertainty_m_s`.
+Reassess this constant if the curve, delay or physical setup changes. Use Logger 1.1.0 or newer.
 
 Linear interpolation uses exposure timestamps mapped to monotonic time
 on the Pi. The provisional delay is 200 ms. A zero delay selects
@@ -486,7 +490,7 @@ remain readable. Keep their reference CSVs with the recordings.
 | Alignment fails | Make orange and red fully visible. Use **B** to revisit the controls. |
 | Speed is blank despite an angle | Check the zero status. With the fan off, press **Z** when required. |
 | A speed is held | Check the green mask and visibility. The camera CSV preserves missing readings. |
-| Logger shows 0.500 as speed | Verify that the logger supports the two-column format. |
+| Logger shows the uncertainty as speed | Verify that the logger supports the two-column format. |
 
 ## Shared code
 

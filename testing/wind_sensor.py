@@ -27,7 +27,8 @@ from wind.startup import CaptureCancelled, capture_zero_evidence, prepare_run
 
 # Set False to measure without desktop drawing overhead; stop with Ctrl+C.
 SHOW_PREVIEW = True
-SERIAL_UNCERTAINTY_M_S = 0.5
+# 17 Dec green curve replay, sample SD of 826 non-training residuals.
+SERIAL_UNCERTAINTY_M_S = 0.561
 SERIAL_INTERPOLATION_DELAY_S = 0.20
 
 
@@ -148,7 +149,7 @@ def run_sensor(
     display_at = start
     last_status_at = start
     rate = 'Measuring fps'
-    print(f'Uncertainty {SERIAL_UNCERTAINTY_M_S:.3f} m/s is a provisional placeholder.')
+    print(f'Fixed uncertainty {SERIAL_UNCERTAINTY_M_S:.3f} m/s (17 Dec green curve).')
     states = Counter()
     count = 0
     extrapolating = False
@@ -256,7 +257,7 @@ def run_sensor(
             closed_cleanly=closed_cleanly,
             measurement_states=dict(states),
             preview=preview,
-            uncertainty_placeholder_m_s=SERIAL_UNCERTAINTY_M_S,
+            uncertainty_m_s=SERIAL_UNCERTAINTY_M_S,
         )
         if preview:
             cv2.destroyAllWindows()
