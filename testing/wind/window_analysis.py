@@ -18,7 +18,7 @@ from .sensor_io import FORMAT_VERSION, finite
 
 def select_calibration_plate(reference_mean_mps, ranges):
     reference_mean_mps = finite(reference_mean_mps, "Reference speed")
-    if ranges['overall_min_mps'] < reference_mean_mps <= ranges['overall_max_mps']:
+    if reference_mean_mps > ranges['overall_min_mps']:
         return 'thick'
     return None
 
@@ -297,7 +297,7 @@ def summarise_windows(
         else:
             selected = select_calibration_plate(mean, ranges)
             if selected is None:
-                reasons.append('reference speed must be above 0 and at most 10 m/s')
+                reasons.append('reference speed must be positive')
         summary['selected_plate'] = selected
         for plate in ('thick',):
             summary.update(source_fractions(raw, plate))

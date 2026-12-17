@@ -60,14 +60,14 @@ class ReferenceModelRuntimeTests(unittest.TestCase):
         for status, angle, zero_ready, expected in [
             ('hidden', None, True, 'hidden'),
             ('ok', 5., False, 'zero check required'),
-            ('ok', 30., True, 'capped at 10 m/s'),
+            ('ok', 30., True, 'extrapolated'),
             ('ok', 5., True, 'ok'),
         ]:
             row = {'thick_status': status, 'thick_deflection_deg': angle}
             result = apply_plate_models(row, models, {'thick': zero_ready})
             self.assertEqual(result['thick_model_status'], expected)
-            if expected == 'capped at 10 m/s':
-                self.assertEqual(result['thick_wind_speed_m_s'], 10.)
+            if expected == 'extrapolated':
+                self.assertAlmostEqual(result['thick_wind_speed_m_s'], math.sqrt(151))
             elif expected == 'ok':
                 self.assertAlmostEqual(result['thick_wind_speed_m_s'], math.sqrt(32.5))
             else:

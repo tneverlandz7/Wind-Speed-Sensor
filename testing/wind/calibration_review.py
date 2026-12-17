@@ -105,7 +105,12 @@ def validation_details(points, curves):
             prediction = curve.predict(angle, measured_only=True)
             if prediction is None:
                 prediction = curve.predict(angle)
-                status = 'angle outside coverage' if prediction is None else 'low-speed estimate'
+                if prediction is None:
+                    status = 'angle outside coverage'
+                elif curve.above_high_endpoint(angle):
+                    status = 'extrapolated'
+                else:
+                    status = 'low-speed estimate'
             else:
                 status = 'measured'
             if not curve.speed_min <= speed <= curve.speed_max or speed <= 0:
@@ -181,8 +186,10 @@ def save_review(folder, result, curves, changes=(), fit_errors=None):
             values = f"{d['prediction']:9.3f} {error:+7.3f} {abs(error):9.3f} {pct:>7}"
         lines.append(f"{d['name']:<17} {d['speed']:7.3f} {values}   {d['status']}")
     estimated = sum(d['status'].startswith('low-speed estimate') for d in details)
+    extrapolated = sum(d['status'].startswith('extrapolated') for d in details)
     lines.append(
-        f"Measured {stats['count']}    Estimated {estimated}    Other unscored {stats['rejected_count']-estimated}"
+        f"Measured {stats['count']}    Estimated {estimated}    Extrapolated {extrapolated}"
+        f"    Other unscored {stats['rejected_count']-estimated-extrapolated}"
     )
     if stats['count']:
         lines.append(

@@ -151,6 +151,7 @@ def run_sensor(
     print(f'Uncertainty {SERIAL_UNCERTAINTY_M_S:.3f} m/s is a provisional placeholder.')
     states = Counter()
     count = 0
+    extrapolating = False
     closed_cleanly = False
     fields = CSV_FIELDS + MODEL_FIELDS
     try:
@@ -167,6 +168,11 @@ def run_sensor(
                 interval.add(row, now, age)
                 speed = row['thick_wind_speed_m_s']
                 state = region(row, curves.get('thick'))
+                if speed is not None:
+                    above = row['thick_model_status'] == 'extrapolated'
+                    if above and not extrapolating:
+                        print('WARNING  Above calibrated range. Wind speed is extrapolated.')
+                    extrapolating = above
                 states[state] += 1
                 output.update(row, now, captured)
                 writer.writerow(row)

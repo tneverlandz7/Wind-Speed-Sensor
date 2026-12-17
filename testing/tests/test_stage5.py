@@ -157,8 +157,22 @@ class SenderTests(unittest.TestCase):
             with path.open() as stream:
                 rows = list(csv.DictReader(stream))
             self.assertEqual(rows[1]['thick_wind_speed_m_s'],'')
-            self.assertEqual(rows[2]['thick_model_status'],'capped at 10 m/s')
-            self.assertEqual(states,[5.,5.,10.])
+            self.assertEqual(rows[2]['thick_model_status'],'extrapolated')
+            self.assertEqual(states[:2], [5., 5.])
+            self.assertGreater(states[2], 10)
+            self.assertEqual(states[2], float(rows[2]['thick_wind_speed_m_s']))
+            self.assertEqual(live.region(rows[2], bundle['curves']['thick']), 'EXTRAPOLATED')
+
+    def test_serial_holds_extrapolated_value_without_clipping(self):
+        sender = serial.LiveSender(Mock(), .5)
+        sender.publish(12.4)
+        sender.tracking_lost()
+        sender.port.write.return_value = len(b'12.400,0.500\n')
+        sender.stop.wait = lambda seconds: sender.stop.set()
+        sender.send()
+        sender.port.write.assert_called_once_with(b'12.400,0.500\n')
+        self.assertEqual(sender.stats()['held_writes'], 1)
+        self.assertEqual(serial.RATE_HZ, 200)
 
     def test_holding_does_not_count_as_new_measurement(self):
         sender = serial.LiveSender(Mock(), .5)
@@ -214,15 +228,20 @@ class SenderTests(unittest.TestCase):
         self.assertFalse(output.holding)
         self.assertIsNone(sender._speed_at(2))
 
-    def test_live_upper_cap_and_hold_leave_offline_model_unchanged(self):
+    def test_live_extrapolation_reaches_sender_and_holds(self):
         curve = PlateCurve('thick','id',93.,(21.,36.,65.),(4.,6.,9.992),4.,9.992)
-        self.assertIsNone(curve.predict(66.))
+        self.assertIsNone(curve.predict(66., measured_only=True))
         sender = serial.LiveSender(Mock(), .5)
         output = live.LiveOutput(sender)
-        for angle,expected in [(65,9.992),(65.01,10.),(70,10.),(36,6.)]:
+        slope = (9.992**2 - 6**2) / 29
+        for angle,expected in [(65,9.992),(65.01,(9.992**2 + .01*slope)**.5),
+                               (70,(9.992**2 + 5*slope)**.5),(36,6.)]:
             row = live.apply_plate_models(dict(thick_status='ok',thick_deflection_deg=angle),{'thick':curve})
             output.update(row,1,1)
-            self.assertEqual(sender._speed_at(1),expected)
+            self.assertAlmostEqual(sender._speed_at(1),expected)
+            if angle == 70:
+                output.update(dict(thick_status='missing', thick_wind_speed_m_s=None), 1.1, None)
+                self.assertAlmostEqual(sender._speed_at(1.1),expected)
             self.assertEqual(row['thick_deflection_deg'],angle)
         for angle in (None,float('inf'),float('nan')):
             row = live.apply_plate_models(dict(thick_status='ok',thick_deflection_deg=angle),{'thick':curve})

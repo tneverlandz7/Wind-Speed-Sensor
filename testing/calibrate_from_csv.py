@@ -1,5 +1,6 @@
 """Fit and inspect saved camera/reference CSVs: python calibrate_from_csv.py."""
 
+import argparse
 import csv
 import fcntl
 import hashlib
@@ -62,6 +63,11 @@ def analyse_run(run_dir, reference_path, settings=None, *, interactive=False):
     run_dir = Path(run_dir)
     settings = AnalysisSettings() if settings is None else settings
     folder = new_run_folder(run_dir, 'analysis')
+    result = _snapshot_run(folder, run_dir, reference_path, settings)
+    return _finish_analysis(folder, result, settings, interactive)
+
+
+def _snapshot_run(folder, run_dir, reference_path, settings):
     sources = {
         'inputs/' + name: run_dir / name
         for name in ('run.json', 'setup.json', 'readings.csv', 'windows.csv')
@@ -78,24 +84,96 @@ def analyse_run(run_dir, reference_path, settings=None, *, interactive=False):
         destination.write_bytes(data)
     inputs = folder / 'inputs'
     capture = read_capture(inputs)
-    metadata, recorded_setup, rows = capture
+    metadata, _, rows = capture
     start = min(metadata['started_epoch_s'], rows[0]['frame_epoch_s'])
     end = max(metadata['ended_epoch_s'], rows[-1]['frame_epoch_s'])
     alignment = RecordedTimestampAlignment(start, end, metadata['pi_boot_id'])
     alignment_info = dict(method='recorded_epoch_assumed_aligned', verified=False, offset_s=0.0)
     result = summarise_windows(inputs, inputs / 'reference.csv', alignment, settings, capture=capture)
-    original_roles = [row['role'] for row in result['windows']]
-    if interactive:
-        review_roles(result, settings, prepare_fit_points)
-    changes = [
-        f"{row['name']}  {old} -> {row['role']}"
-        for old, row in zip(original_roles, result['windows'])
-        if old != row['role']
-    ]
     result['clock_alignment'] = alignment_info
     for relative, expected in snapshot_hashes.items():
         if provenance(folder / relative)['sha256'] != expected:
             raise ValueError('Archived input changed during analysis: ' + relative)
+    return result
+
+
+def analyse_combined(root, *, interactive=False):
+    """Pool window deflections after independently processing two untouched recordings."""
+    root = Path(root)
+    folder = new_run_folder(root, 'combined_analysis')
+    settings = AnalysisSettings()
+    old = _snapshot_run(folder / 'old', root / 'old', root / 'old/reference.csv', settings)
+    new = _snapshot_run(folder, root / 'new', root / 'new/reference.csv', settings)
+    if old['run']['run_id'] == new['run']['run_id']:
+        raise ValueError('Select two different recordings.')
+    validate_calibration_transfer(old['setup'], new['setup'])
+    if old['setup']['calibration_ranges'] != new['setup']['calibration_ranges']:
+        raise ValueError('Different calibration ranges.')
+    plan = json.loads((root / 'roles.json').read_text())
+    if not isinstance(plan, dict):
+        raise ValueError('Expected window roles keyed by old/name or new/name.')
+    write_json(folder / 'roles.json', plan)
+    changes = []
+    for label, data in [('old', old), ('new', new)]:
+        if 'thick' not in data['baseline_angle']:
+            raise ValueError(f'{label} needs an accepted zero.')
+        points = {p['window_name']: p for p in data['points']}
+        selected = []
+        for row in data['windows']:
+            original = row['name']
+            name = row['name'] = f'{label}/{original}'
+            if not row['accepted']:
+                continue
+            point = points[original]
+            point.update(name=name, window_name=name, raw_file=(
+                'old/inputs/readings.csv' if label == 'old' else 'inputs/readings.csv'
+            ))
+            if row['role'] == 'zero':
+                if label == 'new':
+                    selected.append(point)
+                continue
+            role = plan.pop(name, row['role'])
+            if role not in ('cal', 'val', 'exclude'):
+                raise ValueError(f'Unknown role for {name}')
+            if role != row['role']:
+                changes.append(f"{name}  {row['role']} -> {role}")
+            if role == 'exclude':
+                row.update(accepted=False, reason='excluded by roles.json')
+                continue
+            row['role'] = role
+            point['role'] = 'calibration' if role == 'cal' else 'validation'
+            selected.append(point)
+        data['points'] = selected
+    if plan:
+        raise ValueError(f'Unknown, rejected or zero windows in roles.json: {list(plan)}')
+    # The old zero already set the origin of the old deflections. Only the newer
+    # zero can supply the raw baseline and zero evidence for this model.
+    new['previous_run'] = dict(run=old['run'], inputs=old['inputs'], baseline=old['baseline_angle'])
+    new['points'] = old['points'] + new['points']
+    return _finish_analysis(folder, new, settings, interactive, old, changes)
+
+
+def _finish_analysis(folder, result, settings, interactive, old=None, changes=None):
+    metadata, recorded_setup = result['run'], result['setup']
+    alignment_info = result['clock_alignment']
+    if old:
+        current = dict(result)
+        result['windows'] = old['windows'] + current['windows']
+        result['excluded'] = [w for w in result['windows'] if not w['accepted']]
+    original_roles = [row['role'] for row in result['windows']]
+    if interactive:
+        review_roles(result, settings, prepare_fit_points)
+    changes = (changes or []) + [
+        f"{row['name']}  {role} -> {row['role']}"
+        for role, row in zip(original_roles, result['windows'])
+        if role != row['role']
+    ]
+    if old:
+        write_timeline(folder / 'old/timeline.svg', old)
+        write_timeline(folder / 'timeline.svg', current)
+        result['camera'] = old['camera'] + current['camera']
+    else:
+        write_timeline(folder / 'timeline.svg', result)
     write_points(folder, result['points'])
     summary = {k: v for k, v in result.items() if k not in ('camera', 'reference', 'setup')}
     write_json(folder / 'summary.json', summary)
@@ -105,7 +183,6 @@ def analyse_run(run_dir, reference_path, settings=None, *, interactive=False):
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(result['windows'])
-    write_timeline(folder / 'timeline.svg', result)
     setup = result['setup']
     fit_errors = {}
     curves = {}
@@ -142,6 +219,7 @@ def analyse_run(run_dir, reference_path, settings=None, *, interactive=False):
             )
             for row in result['windows']
             if row['role'] == 'zero' and row['accepted'] and row['selected_plate'] in curves
+            and (not old or row['name'].startswith('new/'))
         },
     )
     if curves:
@@ -164,6 +242,7 @@ def analyse_run(run_dir, reference_path, settings=None, *, interactive=False):
         if start_speed > covered_through:
             uncovered.append([covered_through, start_speed])
         covered_through = max(covered_through, end_speed)
+    # Preserve the legacy 0–10 coverage field for historical report readers.
     if covered_through < policy['overall_max_mps']:
         uncovered.append([covered_through, policy['overall_max_mps']])
     write_json(
@@ -249,6 +328,9 @@ def activate_analysis(analysis_dir, current_model_path, setup_path=SETUP_PATH):
         if source_setup['plate_ids'] != manifest.get('plate_ids'):
             raise ValueError('Recorded setup disagrees with the analysis. Rerun CSV analysis.')
         validate_calibration_transfer(source_setup, setup)
+    if 'old/inputs/setup.json' in manifest['files']:
+        # Compatibility tolerances are not transitive across three camera setups.
+        validate_calibration_transfer(load_setup(folder / 'old/inputs/setup.json'), setup)
     candidate = load_bundle(folder / 'calibration.json', source_setup)
     candidate['curves'] = {
         plate: curve
@@ -312,13 +394,17 @@ def main():
         print(f'Validation results saved to {folder / "validation.json"}')
         return folder
     folder = analyse_run(run, reference, settings=settings, interactive=True)
+    return review_candidate(folder)
+
+
+def review_candidate(folder):
     manifest = json.loads((folder / 'analysis.json').read_text())
     print(f"Source run {manifest['run_id']}    Analysis folder {folder}")
     print((folder / 'review.txt').read_text(encoding='utf-8'))
     print('See timeline.svg and windows_summary.csv for details.')
-    if manifest['uncovered_mps']:
-        gaps = ', '.join(f'{low:g}–{high:g}' for low, high in manifest['uncovered_mps'])
-        print(f'Gaps in measured calibration coverage: {gaps} m/s.')
+    if 'thick' in manifest['coverage_mps']:
+        high = manifest['coverage_mps']['thick'][1]
+        print(f'Above the fitted maximum ({high:.3f} m/s), speeds are extrapolated.')
     if not any(manifest['activation_ready'].values()):
         print('No plate curve could be fitted from the accepted calibration windows.')
         return folder
@@ -345,6 +431,14 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--combined', type=Path, help='Folder with old/, new/ and roles.json')
+        args = parser.parse_args()
+        if args.combined:
+            print('Separate run zeros. Recorded Pi and VDAS timestamps assumed aligned.')
+            print('See old/timeline.svg for the earlier run. The newer setup supplies the baseline.')
+            review_candidate(analyse_combined(args.combined, interactive=True))
+        else:
+            main()
     except (ValueError, TypeError, KeyError, OSError, EOFError, KeyboardInterrupt) as error:
         print(f'CSV calibration stopped: {error}')

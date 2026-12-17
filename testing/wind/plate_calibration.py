@@ -27,6 +27,11 @@ class PlateCurve:
             return self.angles[-1], self.speeds[-1]
         return None
 
+    def above_high_endpoint(self, angle):
+        if self.speeds[-1] > self.speeds[0]:
+            return angle > self.angles[-1]
+        return angle < self.angles[0]
+
     def predict(self, angle, *, measured_only=False):
         if angle is None:
             return None
@@ -37,7 +42,16 @@ class PlateCurve:
         if not math.isfinite(angle):
             return None
         if not self.angles[0] <= angle <= self.angles[-1]:
-            endpoint = None if measured_only else self.zero_segment_endpoint()
+            if measured_only:
+                return None
+            if self.above_high_endpoint(angle):
+                # Extend squared speed from the last two levels in speed order.
+                high, previous = (-1, -2) if self.speeds[-1] > self.speeds[0] else (0, 1)
+                t = (angle - self.angles[high]) / (self.angles[high] - self.angles[previous])
+                v, u = self.speeds[high], self.speeds[previous]
+                squared = v * v + t * (v - u) * (v + u)
+                return math.sqrt(squared) if math.isfinite(squared) else None
+            endpoint = self.zero_segment_endpoint()
             if endpoint is None:
                 return None
             first_angle, first_speed = endpoint
@@ -71,7 +85,7 @@ def fit_plate_curve(plate, points, baseline, ranges):
         if p.get('role') != 'calibration' or p.get('reference_speed_m_s') == 0:
             continue
         speed = finite(p.get('reference_speed_m_s'), 'reference speed')
-        if ranges['overall_min_mps'] < speed <= ranges['overall_max_mps']:
+        if speed > ranges['overall_min_mps']:
             selected.append((speed, finite(p.get('mean_angle_deg'), 'angle')))
     by_speed = {}
     for speed, angle in selected:
@@ -164,7 +178,7 @@ def load_bundle(path, setup, *, keep_compatible=False):
         if speed_min != min(speeds) or speed_max != max(speeds):
             raise ValueError(f'{plate} model range metadata does not match its curve coverage.')
         ranges = data['ranges']
-        if any(not ranges['overall_min_mps'] < speed <= ranges['overall_max_mps'] for speed in speeds):
+        if any(speed <= ranges['overall_min_mps'] for speed in speeds):
             raise ValueError('Thick curve requires positive speeds in the calibration domain.')
         curves[plate] = PlateCurve(
             plate,

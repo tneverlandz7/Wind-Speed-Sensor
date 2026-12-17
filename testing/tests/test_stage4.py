@@ -65,7 +65,8 @@ class Stage4Tests(unittest.TestCase):
         details=cli.validation_details(points,{'thick':curve})
         self.assertAlmostEqual(details[0]['prediction'],2**.5)
         self.assertIn('estimate',details[0]['status'])
-        self.assertIsNone(details[3]['prediction'])
+        self.assertAlmostEqual(details[3]['prediction'], 38**.5)
+        self.assertEqual(details[3]['status'], 'extrapolated')
         report=cli.validation_report(points,{'thick':curve})['thick']
         self.assertEqual((report['count'],report['rejected_count'],report['bias_m_s']),(2,3,0))
 

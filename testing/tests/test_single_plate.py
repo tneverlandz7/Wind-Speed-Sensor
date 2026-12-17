@@ -24,7 +24,7 @@ class SinglePlateTests(unittest.TestCase):
 
     def test_thick_is_the_only_target_at_positive_tunnel_speeds(self):
         domain = {'overall_min_mps': 0, 'overall_max_mps': 10}
-        for speed, target in [(0, None), (2, 'thick'), (10, 'thick'), (10.1, None)]:
+        for speed, target in [(0, None), (2, 'thick'), (10, 'thick'), (10.1, 'thick')]:
             self.assertEqual(select_calibration_plate(speed, domain), target)
         self.assertEqual(parse_recording_command('begincal thick low'), ('cal', 'thick', 'low'))
         with self.assertRaises(ValueError):

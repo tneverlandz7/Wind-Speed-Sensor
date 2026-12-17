@@ -33,6 +33,49 @@ WINDOWS = [
 
 
 class OfflineThickPlateCalibrationTests(unittest.TestCase):
+    def test_high_speed_fit_validation_and_activation(self):
+        windows = WINDOWS + [('high', 'cal', 130, 139, 12, 36)]
+        windows = [(name, role, start, end, 13, 38) if name == 'thick-val'
+                   else (name, role, start, end, speed, angle)
+                   for name, role, start, end, speed, angle in windows]
+        with tempfile.TemporaryDirectory() as root, patch.dict(globals(), WINDOWS=windows):
+            run, reference = self.create_run(root)
+            folder = analyse_run(run, reference)
+            active = Path(root) / 'active.json'
+            activate_analysis(folder, active, run / 'setup.json')
+            curve = load_bundle(active, load_setup(run / 'setup.json'))['curves']['thick']
+            self.assertEqual(curve.speed_max, 12)
+            self.assertGreater(curve.predict(18), 12)
+            self.assertIn('extrapolated', (folder / 'review.txt').read_text())
+            stats = json.loads((folder / 'validation.json').read_text())['thick']
+            self.assertEqual((stats['count'], stats['rejected_count']), (1, 1))
+
+    def test_combined_uses_separate_zeros_and_preserves_recordings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for label, shift in [('old', 0), ('new', 3)]:
+                directory = root / label
+                directory.mkdir()
+                run, ref = self.create_run(directory, angle_shift=shift)
+                ref.rename(run / 'reference.csv')
+                meta = json.loads((run / 'run.json').read_text())
+                (run / 'run.json').write_text(json.dumps(dict(meta, run_id=label)))
+                for f in run.iterdir():
+                    f.rename(directory / f.name)
+            plan = {'new/thick-2': 'exclude', 'new/thick-5': 'val'}
+            (root / 'roles.json').write_text(json.dumps(plan))
+            folder = calibrate_from_csv.analyse_combined(root)
+            points = json.loads((folder / 'points.json').read_text())
+            by_name = {p['window_name']: p for p in points}
+            self.assertNotIn('new/thick-2', by_name)
+            self.assertEqual(by_name['new/thick-5']['role'], 'validation')
+            self.assertEqual(by_name['old/thick-5']['mean_angle_deg'], 6)
+            self.assertEqual(by_name['new/thick-5']['mean_angle_deg'], 6)
+            self.assertIn('thick-5,cal', (root / 'new/windows.csv').read_text())
+            active = activate_analysis(folder, root / 'model.json', root / 'new/setup.json')
+            self.assertEqual(active['curves']['thick'].baseline_angle, 23)
+            self.assertEqual(active['zero_evidence']['thick']['mean_angle_deg'], 23)
+
     def test_fitted_curve_can_activate_without_usable_validation(self):
         for has_validation in (True, False):
             with self.subTest(has_validation=has_validation), tempfile.TemporaryDirectory() as root:

@@ -15,6 +15,7 @@ def _xy(point, name):
     return [finite(point[0], name), finite(point[1], name)]
 
 
+# Historical metadata used in saved setup identities, not a speed limiter.
 CALIBRATION_RANGE = dict(overall_min_mps=0.0, overall_max_mps=10.0)
 THICK_PLATE_MM = (70, 60, 3)
 

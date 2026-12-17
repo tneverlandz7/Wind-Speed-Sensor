@@ -19,6 +19,6 @@ class CalibrationRangeTests(unittest.TestCase):
 
     def test_out_of_range_nonfinite(self):
         self.assertIsNone(select_calibration_plate(-.01, self.ranges))
-        self.assertIsNone(select_calibration_plate(10.01, self.ranges))
+        self.assertEqual(select_calibration_plate(10.01, self.ranges), 'thick')
         with self.assertRaises(ValueError):
             select_calibration_plate(float('nan'), self.ranges)

@@ -1,0 +1,130 @@
+{
+  "schema_version": 3,
+  "run_id": "derived-dec16-dec11",
+  "state": "complete",
+  "setup_id": "a5abe197cc63ed2a3d61ae09b8a4e0275fccb67c1a97bfc8cddfa0159c478e14",
+  "sheet": {
+    "name": "thick plate",
+    "plates": {
+      "thick": [
+        70,
+        60,
+        3
+      ]
+    }
+  },
+  "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+  "calibration_ranges": {
+    "overall_min_mps": 0.0,
+    "overall_max_mps": 10.0
+  },
+  "pi_boot_id": "derived-two-boot-timeline",
+  "pi_hostname": "raspberrypi",
+  "timing_method": "Derived composite for CSV fitting only. See derivation.",
+  "clock_anchor": {
+    "epoch_ns": 1797437556664423039,
+    "boot_ns": 1089620528347,
+    "offset_ns": 1797436467043894692,
+    "uncertainty_s": 2.8985e-06
+  },
+  "started_epoch_s": 1797437556.6469238,
+  "sample_count": 12747,
+  "last_frame_epoch_s": 1797437930.2892637,
+  "first_frame_epoch_s": 1797437556.6469238,
+  "ended_epoch_s": 1797437930.351377,
+  "final_clock_anchor": {
+    "epoch_ns": 1797437930351376945,
+    "boot_ns": 1463307481244,
+    "offset_ns": 1797436467043895701,
+    "uncertainty_s": 1.148e-06
+  },
+  "derivation": {
+    "original_runs": [
+      {
+        "schema_version": 3,
+        "run_id": "466d1d40c7074b8d8c2e4e89e13b22d7",
+        "state": "complete",
+        "setup_id": "a5abe197cc63ed2a3d61ae09b8a4e0275fccb67c1a97bfc8cddfa0159c478e14",
+        "sheet": {
+          "name": "thick plate",
+          "plates": {
+            "thick": [
+              70,
+              60,
+              3
+            ]
+          }
+        },
+        "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+        "calibration_ranges": {
+          "overall_min_mps": 0.0,
+          "overall_max_mps": 10.0
+        },
+        "pi_boot_id": "883289e6-2085-4142-a0bd-20d50ce53e27",
+        "pi_hostname": "raspberrypi",
+        "timing_method": "First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch",
+        "clock_anchor": {
+          "epoch_ns": 1797437556664423039,
+          "boot_ns": 1089620528347,
+          "offset_ns": 1797436467043894692,
+          "uncertainty_s": 2.8985e-06
+        },
+        "started_epoch_s": 1797437556.6469238,
+        "sample_count": 8852,
+        "last_frame_epoch_s": 1797437666.2860677,
+        "first_frame_epoch_s": 1797437556.6469238,
+        "ended_epoch_s": 1797437666.3212292,
+        "final_clock_anchor": {
+          "epoch_ns": 1797437666321229320,
+          "boot_ns": 1199277333924,
+          "offset_ns": 1797436467043895396,
+          "uncertainty_s": 1.6575e-06
+        }
+      },
+      {
+        "schema_version": 3,
+        "run_id": "248f624fb52c4eddb7d70cecb2efadd4",
+        "state": "complete",
+        "setup_id": "16449bf3d2c9981c9aed194b0d153cb0f2ac4d607e2104b3fb93542f69d56e93",
+        "sheet": {
+          "name": "thick plate",
+          "plates": {
+            "thick": [
+              70,
+              60,
+              3
+            ]
+          }
+        },
+        "sheet_id": "7cbb6e18277817e41cce440fe82c59659ed470c5306b4cb8cf5ccc61da81e9ca",
+        "calibration_ranges": {
+          "overall_min_mps": 0.0,
+          "overall_max_mps": 10.0
+        },
+        "pi_boot_id": "f53b7ca1-4739-4e28-b15c-23ba34058c0b",
+        "pi_hostname": "raspberrypi",
+        "timing_method": "First-row exposure: SensorTimestamp - ExposureTime*1000, CLOCK_BOOTTIME to Pi epoch",
+        "clock_anchor": {
+          "epoch_ns": 1796992952692896104,
+          "boot_ns": 446382027380,
+          "offset_ns": 1796992506310868724,
+          "uncertainty_s": 2.6945e-06
+        },
+        "started_epoch_s": 1796992952.6776557,
+        "sample_count": 3895,
+        "last_frame_epoch_s": 1796993180.2892637,
+        "first_frame_epoch_s": 1796992952.6776557,
+        "ended_epoch_s": 1796993180.351377,
+        "final_clock_anchor": {
+          "epoch_ns": 1796993180351376945,
+          "boot_ns": 674040507212,
+          "offset_ns": 1796992506310869733,
+          "uncertainty_s": 1.148e-06
+        }
+      }
+    ],
+    "old_epoch_shift_seconds": 444750,
+    "old_angle_shift_deg": -1.436499562086226,
+    "description": "Dec 16 first, then Dec 11. Original pixel coordinates. Angles normalised to Dec 16 rest. Derived clock and sensor timestamps. Omitted Dec 11 zero and Dec 16 window 1 from windows. Dec 16 window 4 held out."
+  }
+}

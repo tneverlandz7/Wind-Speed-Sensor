@@ -3,7 +3,6 @@
 import math
 import time
 
-from .assembly import CALIBRATION_RANGE
 from .camera_config import capture_frame, configure_camera, require_frame_period
 from .geometry import FIT_FIELDS, angular_difference
 from .live_performance import FrameStats
@@ -118,17 +117,14 @@ def apply_plate_models(row, curves, zero_ready=None):
         if deflection is not None and abs(deflection) <= 1e-9:
             result[model_key] = 'no measurable deflection'
             continue
-        # Saturate only beyond the high-speed end. Offline validation remains strict.
-        if deflection is not None and math.isfinite(deflection):
-            increasing = curve.speeds[-1] > curve.speeds[0]
-            past_high = deflection > curve.angles[-1] if increasing else deflection < curve.angles[0]
-            if past_high:
-                result[speed_key] = CALIBRATION_RANGE['overall_max_mps']
-                result[model_key] = f"capped at {result[speed_key]:g} m/s"
-                continue
         speed = curve.predict(deflection)
         result[speed_key] = speed
-        result[model_key] = 'ok' if speed is not None else 'out of calibration range'
+        if speed is None:
+            result[model_key] = 'out of calibration range'
+        elif curve.above_high_endpoint(deflection):
+            result[model_key] = 'extrapolated'
+        else:
+            result[model_key] = 'ok'
     return result
 
 

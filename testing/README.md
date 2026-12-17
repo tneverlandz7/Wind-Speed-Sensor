@@ -287,8 +287,7 @@ The resting zero requires the full usable duration.
 
 Use at least three distinct positive reference speeds for fitting. Record
 independent validation windows to check accuracy. The zero sets the angle
-baseline. Record within the 0–10
-m/s tunnel domain. The program interpolates squared speed between measured
+baseline. Positive reference speeds above 10 m/s are accepted. The program interpolates squared speed between measured
 points and takes the square root to report m/s. For a curve that rises away
 from zero on one side, it uses the same relationship between zero and the
 first measured point. The plot draws that estimated segment as a dashed
@@ -342,6 +341,8 @@ after successful fitting, thick_calibration.svg and calibration.json.
 Only validation points with both speed and deflection inside measured
 coverage contribute to RMSE, bias and maximum absolute error. Predictions
 on the dashed segment from rest are listed separately as low-speed estimates.
+Above the final measured angle, the report lists extrapolated predictions
+and errors separately from the measured statistics.
 Signed error equals prediction minus reference. The percentage is absolute.
 
 At the activation prompt use **Y** to replace the active model or **N** to
@@ -408,11 +409,13 @@ alignment still apply. Use the preview to obtain a required zero.
 
 For a positive-deflection curve, nonpositive deflection gives zero. The
 segment from rest to the first measured point is estimated. Beyond the
-high-speed endpoint, Stage 5 reports **10.000 m/s** with a capped status.
-Raw deflections remain in readings.csv. A cap reports the operating limit
-and cannot establish the actual speed above the curve. Use a calibration
-that reaches close to 10 m/s. A curve ending earlier will jump to 10 just
-past its last point. Offline validation retains the fitted limits.
+high-speed endpoint, the last segment of squared speed versus deflection
+continues beyond the measured range. The preview and readings.csv mark
+these values as extrapolated. The terminal warns on entry. Serial continues
+at the usual 200 Hz target with the same two numeric fields and no clipping
+at 10 m/s. Accuracy beyond the fitted range is unverified. The historical
+0–10 range in setup and model metadata remains for compatibility. Update
+both the fitting and live software before loading models fitted above 10 m/s.
 
 Press **Q**, close the preview or press **Ctrl+C** to stop. Each new
 measurement folder contains setup.json, calibration.json, readings.csv

@@ -32,7 +32,10 @@ class PlateCalibrationTests(unittest.TestCase):
         self.assertIsNone(curve.predict(1.5, measured_only=True))
         self.assertAlmostEqual(curve.predict(4.5), math.sqrt(37))
         self.assertEqual(curve.predict(6), 7)
-        self.assertIsNone(curve.predict(11))
+        self.assertAlmostEqual(curve.predict(11), math.sqrt(89))
+        self.assertIsNone(curve.predict(11, measured_only=True))
+        self.assertAlmostEqual(curve.predict(10 + 1e-9), 9.)
+        self.assertIsNone(curve.predict(float('nan')))
     def test_signed_negative_deflection_curve_is_supported(self):
         policy={'overall_min_mps':0,'overall_max_mps':10}
         rows=[dict(role='calibration',reference_speed_m_s=0,mean_angle_deg=0,mean_raw_angle_deg=12,std_angle_deg=.1),
@@ -42,7 +45,8 @@ class PlateCalibrationTests(unittest.TestCase):
         curve=fit_plate_curve('thick',rows,12,policy)
         self.assertEqual(curve.predict(-5),2)
         self.assertAlmostEqual(curve.predict(-1), 1 / math.sqrt(2))
-        self.assertIsNone(curve.predict(-9))
+        self.assertAlmostEqual(curve.predict(-9), math.sqrt(9 + 5/3))
+        self.assertIsNone(curve.predict(-9, measured_only=True))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'curve.json'
             setup = dict(setup_id='negative', plate_ids={'thick':'t'}, calibration_ranges=policy)
