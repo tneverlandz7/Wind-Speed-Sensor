@@ -23,6 +23,36 @@ class LiveColourTests(unittest.TestCase):
         self.original = json.dumps(self.setup)
         self.saved = self.profiles.roles
 
+    def test_click_sample_is_run_only_and_enter_does_not_exit(self):
+        ui = FakeUI([])
+        ui.setMouseCallback = lambda name, callback: setattr(ui, 'mouse', callback)
+        frame = assembly().copy()
+        frame[:] = (0, 0, 0)
+        h, w = frame.shape[:2]
+        frame[h//2-8:h//2+9, w//2-8:w//2+9] = (0, 0, 255)
+        keys = iter(['3', 'C', 'click', 'esc', 'c', 'click', '\r', '1', '\r'])
+
+        def press(delay):
+            key = next(keys)
+            if key == 'click':
+                ui.mouse(cv2.EVENT_LBUTTONDOWN, 333, 248, 0, None)
+                return -1
+            if key == 'c':
+                self.assertEqual(self.profiles.red, self.saved['red'])
+            return 27 if key == 'esc' else ord(key)
+
+        ui.waitKey = press
+        controls = self.setup['controls']
+        with patch('wind.startup.capture_frame', return_value=(frame, controls)), \
+             patch('wind.startup.time.monotonic', side_effect=range(50)):
+            startup.adjust_camera(FakeCamera(), self.profiles, controls, ui,
+                                  saved_roles=self.saved, allow_sampling=True)
+        self.assertEqual(list(keys), [])
+        self.assertEqual(self.profiles.red, replace(self.saved['red'], lower=(175, 225, 225),
+                                                    upper=(5, 255, 255)))
+        self.assertEqual(self.profiles.green, self.saved['green'])
+        self.assertEqual(json.dumps(self.setup), self.original)
+
     def test_sliders_switch_reset_and_commit_same_keypress(self):
         ui = FakeUI([])
         actions = iter([({'H low':42, 'Min area':150, 'Gap close':3, 'Cleanup':1}, '2'),

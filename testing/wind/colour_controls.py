@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from .camera_config import frame_duration_us
-from .colour_processing import MAX_CLOSE_GAP, ColourSettings
+from .colour_processing import MAX_CLOSE_GAP, ColourSettings, sample_hsv
 from .marker_profiles import DISPLAY_COLOURS, ROLES
 
 MASK_WINDOW = 'Run only | 1 Green  2 Orange  3 Red  R Restore'
@@ -90,7 +90,12 @@ def read_mask_sliders(ui, window):
 
 
 class LiveColourControls:
-    def __init__(self, ui, profiles, saved_roles):
+    def __init__(self, ui, profiles, saved_roles, *, allow_sampling=False):
+        self.allow_sampling = allow_sampling
+        self.preview_bound = False
+        self.sampling = False
+        self.suggestion = None
+        self.hint = ''
         self.ui = ui
         self.profiles = profiles
         self.saved = saved_roles
@@ -103,9 +108,49 @@ class LiveColourControls:
     def read(self):
         setattr(self.profiles, self.role, read_mask_sliders(self.ui, MASK_WINDOW))
 
+    def bind_preview(self, window, frame, view):
+        self.frame = frame
+        self.height, self.width = view.shape[:2]
+        if not self.preview_bound:
+            self.ui.setMouseCallback(window, self._click)
+            self.preview_bound = True
+
+    def _click(self, event, x, y, flags, data):
+        if not self.sampling or event != cv2.EVENT_LBUTTONDOWN:
+            return
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return
+        try:
+            self.suggestion = sample_hsv(
+                self.frame, x * self.frame.shape[1] // self.width,
+                y * self.frame.shape[0] // self.height, self.profiles.roles[self.role]
+            )
+            self.hint = f'{self.suggestion.lower} to {self.suggestion.upper} | Enter apply | Esc cancel'
+        except ValueError as error:
+            self.suggestion = None
+            self.hint = str(error)
+
     def handle(self, key):
+        """Return True when the sampler consumes the key."""
         # OpenCV processes slider events inside waitKey, including the final Enter.
         self.read()
+        if self.sampling:
+            if key in (ord('q'), ord('Q')):
+                return False
+            if key == 27:
+                self.sampling = False
+            elif key in (10, 13) and self.suggestion is not None:
+                values = self.suggestion.lower + self.suggestion.upper
+                for (name, _), value in zip(MASK_SLIDERS, values):
+                    self.ui.setTrackbarPos(name, MASK_WINDOW, value)
+                self.read()
+                self.sampling = False
+            return True
+        if self.allow_sampling and key in (ord('c'), ord('C')):
+            self.sampling = True
+            self.suggestion = None
+            self.hint = f'Click inside {DISPLAY_COLOURS[self.role]} tape | Esc cancel'
+            return True
         if key in (ord('1'), ord('2'), ord('3')):
             self.role = selected_role(key)
         elif key in (ord('r'), ord('R')):
@@ -125,5 +170,7 @@ class LiveColourControls:
         label = f'{title} | Run only | 1 Green  2 Orange  3 Red  R Restore'
         if invalid:
             label = f'{title} | Invalid S/V limits'
+        if self.allow_sampling:
+            label = self.hint if self.sampling else label + '  C Sample'
         self.ui.imshow(MASK_WINDOW, mask)
         return bar(666, label)

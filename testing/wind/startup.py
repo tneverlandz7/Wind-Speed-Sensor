@@ -243,7 +243,7 @@ def acquire_run_alignment(camera, setup, *, preview, run_profiles=None, warn_are
     return active
 
 
-def prepare_run(camera, setup, preview, *, run_profiles=None, warn_area_change=False):
+def prepare_run(camera, setup, preview, *, run_profiles=None, warn_area_change=False, allow_sampling=False):
     """Keep colour edits across retries without modifying the saved setup."""
     alignment = dict(run_profiles=run_profiles, warn_area_change=warn_area_change)
     if not preview:
@@ -254,7 +254,10 @@ def prepare_run(camera, setup, preview, *, run_profiles=None, warn_area_change=F
         if run_profiles is None:
             controls = adjust_camera(camera, profiles, controls)
         else:
-            controls = adjust_camera(camera, run_profiles, controls, saved_roles=profiles.roles)
+            options = {'saved_roles': profiles.roles}
+            if allow_sampling:
+                options['allow_sampling'] = True
+            controls = adjust_camera(camera, run_profiles, controls, **options)
         profile = relock_profile(setup['profile'], controls)
         active = make_reference_setup(profile, setup['session_geometry'])
         if setup['setup_id'] == active['setup_id']:
@@ -271,13 +274,13 @@ def prepare_run(camera, setup, preview, *, run_profiles=None, warn_area_change=F
                     break
 
 
-def adjust_camera(camera, profiles, saved, ui=cv2, *, saved_roles=None):
+def adjust_camera(camera, profiles, saved, ui=cv2, *, saved_roles=None, allow_sampling=False):
     """Framing only. Never edit the colour settings file."""
     window = '1/5 Camera | A auto | L lock | Enter continue | Q quit'
     colours = None
     if saved_roles is not None:
         window = 'Live camera | A auto | L lock | Enter continue | Q quit'
-        colours = LiveColourControls(ui, profiles, saved_roles)
+        colours = LiveColourControls(ui, profiles, saved_roles, allow_sampling=allow_sampling)
     sliders = 'Exposure and gain'
     labels = ('Exposure us', 'Gain x10')
     limits = camera_limits(camera)
@@ -329,9 +332,11 @@ def adjust_camera(camera, profiles, saved, ui=cv2, *, saved_roles=None):
         if colours:
             panels.append(colours.show(masks))
         ui.imshow(window, np.vstack(panels))
+        if colours and allow_sampling:
+            colours.bind_preview(window, frame, view)
         key = ui.waitKey(25) & 255
-        if colours:
-            colours.handle(key)
+        if colours and colours.handle(key):
+            continue
         if key in (27, ord('q'), ord('Q')):
             raise CaptureCancelled
         if key in (ord('a'), ord('A')):

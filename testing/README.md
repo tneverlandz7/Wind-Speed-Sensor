@@ -391,6 +391,11 @@ including **B**, and apply to alignment, green tracking and manual zero
 checks. Colour edits are never saved, even to the run snapshot. The next
 session starts from the saved setup.
 
+In **wind_sensor.py**, select a colour and press **C**. Click inside the tape
+in the camera preview. **Enter** applies the suggested HSV limits and
+**Esc** cancels sampling. Check the mask, then press **Enter** again when
+the camera is locked and ready.
+
 Orange and red are detected again at startup. A stable reference whose
 area differs by over 25% from the saved area after scaling produces a
 warning in wind_sensor.py. Missing, ambiguous or unstable references still

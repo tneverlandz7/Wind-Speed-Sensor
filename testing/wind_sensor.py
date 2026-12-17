@@ -287,7 +287,8 @@ def main(*, serial_enabled=True):
             start_camera(camera, setup)
             run_profiles = tracking_config(setup).profiles
             active = prepare_run(
-                camera, setup, preview=SHOW_PREVIEW, run_profiles=run_profiles, warn_area_change=True
+                camera, setup, preview=SHOW_PREVIEW, run_profiles=run_profiles,
+                warn_area_change=True, allow_sampling=True
             )
             output = nullcontext()
             if serial_enabled:

@@ -1,6 +1,6 @@
 """Colour-isolation helpers; no Pi camera or desktop is needed to import these."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -48,6 +48,28 @@ class ColourResult:
     raw_mask: np.ndarray | None = None
     raw_fragments: list = field(default_factory=list)
     tentative_groups: list = field(default_factory=list)
+
+
+def sample_hsv(frame, x, y, settings):
+    """Unwrap the 9x9 patch around its circular mean before taking percentiles."""
+    patch = frame[max(0, y - 4) : y + 5, max(0, x - 4) : x + 5]
+    pixels = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(float)
+    if np.any(np.median(pixels[:, 1:], axis=0) < 35):
+        raise ValueError('Too dark or grey. Click inside the tape again.')
+    direction = np.exp(2j * np.pi * pixels[:, 0] / 180).mean()
+    if abs(direction) < 0.8:
+        raise ValueError('Mixed colours. Click nearer the centre of the tape.')
+    centre = np.angle(direction) * 90 / np.pi
+    pixels[:, 0] = np.rint(centre + (pixels[:, 0] - centre + 90) % 180 - 90)
+    low, high = np.percentile(pixels, [10, 90], axis=0)
+
+    def bounds(values):
+        h, s, v = map(int, values)
+        return h % 180, min(255, max(0, s)), min(255, max(0, v))
+
+    return replace(
+        settings, lower=bounds(np.floor(low) - (5, 30, 30)), upper=bounds(np.ceil(high) + (5, 30, 30))
+    )
 
 
 def colour_masks(frame, settings):

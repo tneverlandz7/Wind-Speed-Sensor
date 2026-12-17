@@ -5,7 +5,6 @@ No video is recorded. Defaults start at green; use the HSV sliders for your tape
 """
 
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -24,7 +23,7 @@ from wind.colour_controls import (
     selected_role,
     show_mask_sliders,
 )
-from wind.colour_processing import analyse_colour, draw_candidates, overlay_candidates
+from wind.colour_processing import analyse_colour, draw_candidates, overlay_candidates, sample_hsv
 from wind.live_performance import FrameStats
 from wind.marker_profiles import (
     DISPLAY_COLOURS,
@@ -42,28 +41,6 @@ CONTROLS = 'Colour controls'
 PREVIEW_FPS = 30
 PANEL = 444
 HELP = '1 Green   2 Orange   3 Red   4 All   L Lock   A Auto   C Sample   M Mask   F Fragments   S Save   P Snapshot   H Help   Q Quit'
-
-
-def sample_hsv(frame, x, y, settings):
-    """Unwrap the 9x9 patch around its circular mean before taking percentiles."""
-    patch = frame[max(0, y - 4) : y + 5, max(0, x - 4) : x + 5]
-    pixels = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(float)
-    if np.any(np.median(pixels[:, 1:], axis=0) < 35):
-        raise ValueError('Too dark or grey. Click inside the tape again.')
-    direction = np.exp(2j * np.pi * pixels[:, 0] / 180).mean()
-    if abs(direction) < 0.8:
-        raise ValueError('Mixed colours. Click nearer the centre of the tape.')
-    centre = np.angle(direction) * 90 / np.pi
-    pixels[:, 0] = np.rint(centre + (pixels[:, 0] - centre + 90) % 180 - 90)
-    low, high = np.percentile(pixels, [10, 90], axis=0)
-
-    def bounds(values):
-        h, s, v = map(int, values)
-        return h % 180, min(255, max(0, s)), min(255, max(0, v))
-
-    return replace(
-        settings, lower=bounds(np.floor(low) - (5, 30, 30)), upper=bounds(np.ceil(high) + (5, 30, 30))
-    )
 
 
 def candidate_summary(result):
