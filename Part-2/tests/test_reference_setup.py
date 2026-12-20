@@ -1,3 +1,4 @@
+from copy import deepcopy
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -288,6 +289,9 @@ class ReferenceSetupTests(unittest.TestCase):
         previous=profile_fixture()
         profiles=MarkerProfiles(controls={'ExposureTime':1000,'AnalogueGain':1.0,'ColourGains':(1.2,1.4)})
         self.assertIs(reusable_profile(previous,profiles),previous['profile'])
+        legacy = deepcopy(previous)
+        legacy['profile']['shared']['physical_assembly']['thick_plate_mm'] = [70, 60, 3]
+        self.assertIsNone(reusable_profile(legacy, profiles))
         changed=MarkerProfiles(controls=profiles.controls)
         changed.green=type(changed.green)(lower=(36,100,100),upper=changed.green.upper)
         self.assertIs(reusable_profile(previous,changed),previous['profile'])

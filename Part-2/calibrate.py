@@ -7,7 +7,6 @@ import cv2
 
 from calibration_preview import TerminalCommands
 from calibration_recording import run_recording, sheet_identity
-from reference_config import THICK_PLATE_MM
 from sensor_config import RUNS_DIR, load_setup, write_json
 from sensor_runtime import start_camera
 from sensor_setup import acquire_run_alignment
@@ -35,8 +34,9 @@ def main(preview=True):
     print('With airflow off and the plate at natural rest, record beginzero thick NAME.')
     print('For speed windows use: begincal thick NAME or beginval thick NAME, then end when the steady interval is complete.')
     commands = TerminalCommands()
-    sheet = dict(name='thick plate', plates={'thick': list(THICK_PLATE_MM)})
-    sheet_identity(sheet)
+    dimensions = setup['profile']['shared']['physical_assembly']['thick_plate_mm']
+    sheet = dict(name='thick plate', plates={'thick': list(dimensions)})
+    sheet_identity(sheet, dimensions=dimensions)
     from picamera2 import Picamera2
     with Picamera2() as camera:
         try:

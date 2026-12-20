@@ -30,8 +30,8 @@ def parse_recording_command(command):
     raise ValueError(COMMAND_HELP)
 
 
-def sheet_identity(sheet):
-    if not isinstance(sheet, dict) or sheet.get('name') != 'thick plate' or sheet.get('plates') != {'thick': list(THICK_PLATE_MM)}:
+def sheet_identity(sheet, *, dimensions=THICK_PLATE_MM):
+    if not isinstance(sheet, dict) or sheet.get('name') != 'thick plate' or sheet.get('plates') != {'thick': list(dimensions)}:
         raise ValueError('Calibration requires the configured thick plate assembly.')
     encoded = json.dumps(sheet, sort_keys=True, separators=(',', ':'), allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()
@@ -84,7 +84,8 @@ class WindowRecorder:
 
 def run_recording(camera, setup, sheet_profile, runs_dir, preview=True,
                   command_source=None, epoch_clock=None, identity=None, *, fixed_references=False):
-    sheet_id = sheet_identity(sheet_profile)
+    dimensions = setup['profile']['shared']['physical_assembly']['thick_plate_mm']
+    sheet_id = sheet_identity(sheet_profile, dimensions=dimensions)
     epoch_clock = FrameEpochClock() if epoch_clock is None else epoch_clock
     identity = pi_identity() if identity is None else identity
     if not identity.get('boot_id'):
