@@ -14,7 +14,7 @@ def _xy(point, name):
 
 
 CALIBRATION_RANGE = dict(overall_min_mps=0.0, overall_max_mps=10.0)
-THICK_PLATE_MM = (70, 60, 3)
+THICK_PLATE_MM = (60, 60, 6)
 
 
 def build_assembly_profile(profiles, templates, fixed_area_ratios, frame_size=FRAME_SIZE,

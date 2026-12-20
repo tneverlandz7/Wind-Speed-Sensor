@@ -196,7 +196,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         setup = make_reference_setup(profile, initial['session_geometry'])
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={})
-        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
+        sheet = dict(name='thick plate', plates={'thick': [60, 60, 6.0]})
         for case in ('closed seam', 'identifiable partial', 'visible skew', 'uncertain sliver', 'missing reference'):
             frame = assembly()
             if case == 'closed seam':
@@ -287,7 +287,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={'thick': curve},
                       zero_evidence={'thick': zero})
-        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
+        sheet = dict(name='thick plate', plates={'thick': [60, 60, 6.0]})
         camera = SingleFrameCamera()
         camera.frame = rejected_size_frame()
         row, frame, result = SensorSession(camera, setup).read()

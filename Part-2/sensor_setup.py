@@ -12,7 +12,7 @@ from colour_processing import colour_masks
 from sensor_config import MODEL_PATH, ROOT, SETUP_PATH, load_setup, save_setup, tracking_config
 from marker_profiles import DISPLAY_COLOURS, MARKER_COLOURS_BGR, PLATE_ROLES, load_marker_profiles
 from rectangular_marker import learn_marker_template, reference_angle
-from reference_config import (build_assembly_profile,
+from reference_config import (THICK_PLATE_MM, build_assembly_profile,
                               make_reference_setup, project_reference_roi, realign_reference_setup)
 from sensor_runtime import (LIVE_ZERO_DURATION_SECONDS, LIVE_ZERO_MIN_SAMPLES,
                             angular_difference, check_session_zero, highlight_colour_matches,
@@ -71,6 +71,8 @@ def reusable_profile(previous_setup, profiles):
     if previous_setup is None:
         return None
     profile=previous_setup['profile']
+    if profile['shared']['physical_assembly']['thick_plate_mm'] != list(THICK_PLATE_MM):
+        return None
     if profile['shared']['camera']['frame_duration_us'] != frame_duration_us():
         return None
     saved_controls=profile['shared']['camera'].get('controls')

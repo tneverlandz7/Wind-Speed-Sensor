@@ -95,9 +95,10 @@ def read_capture(run_dir):
         raise ValueError('Unsupported run format. Rerun sensor setup and calibration recording.')
     if metadata.get('state') not in ('complete','interrupted'):
         raise ValueError('Camera run is unfinished or failed.')
-    if sheet_identity(metadata.get('sheet')) != metadata.get('sheet_id'):
-        raise ValueError('Recording assembly identity differs from its snapshot.')
     setup=load_setup(folder/'setup.json')
+    dimensions = setup['profile']['shared']['physical_assembly']['thick_plate_mm']
+    if sheet_identity(metadata.get('sheet'), dimensions=dimensions) != metadata.get('sheet_id'):
+        raise ValueError('Recording assembly identity differs from its snapshot.')
     if metadata.get('setup_id')!=setup['setup_id']:
         raise ValueError('Recording setup does not match its snapshot.')
     if metadata.get('calibration_ranges')!=setup['calibration_ranges']:

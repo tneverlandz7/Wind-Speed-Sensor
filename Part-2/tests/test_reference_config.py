@@ -33,7 +33,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'dimensions'):
             self.api().build_assembly_profile(
                 MarkerProfiles(), templates(), {'yellow': .016, 'red': .016},
-                physical_assembly={'thick_plate_mm': [70, 60, -1]})
+                physical_assembly={'thick_plate_mm': [60, 60, -1]})
 
     def test_realigning_repeatedly_keeps_original_crop_and_template_geometry(self):
         api = self.api()

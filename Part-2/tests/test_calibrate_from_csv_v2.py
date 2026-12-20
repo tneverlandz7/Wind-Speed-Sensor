@@ -33,6 +33,23 @@ WINDOWS = [
 
 
 class OfflineThickPlateCalibrationTests(unittest.TestCase):
+    def test_historical_dimensions_use_the_recorded_setup(self):
+        current = profile_fixture()
+        self.assertEqual(current['profile']['shared']['physical_assembly']['thick_plate_mm'], [60, 60, 6])
+        profile = current['profile']
+        shared = profile['shared']
+        legacy_profile = build_assembly_profile(
+            profiles_from_payload(profile['roles'], shared['camera']['controls']),
+            {'thick': profile['plates']['thick']['template']}, shared['fixed_area_ratios'],
+            camera=shared['camera'], physical_assembly={'thick_plate_mm': [70, 60, 3]})
+        legacy = make_reference_setup(legacy_profile, current['session_geometry'])
+        with tempfile.TemporaryDirectory() as root:
+            run, reference = self.create_run(root, setup=legacy)
+            analysis = analyse_run(run, reference)
+            manifest = json.loads((analysis / 'analysis.json').read_text())
+            self.assertTrue(manifest['activation_ready']['thick'])
+            self.assertEqual(manifest['plate_ids'], legacy['plate_ids'])
+
     def test_fitted_curve_can_activate_without_usable_validation(self):
         for has_validation in (True, False):
             with self.subTest(has_validation=has_validation), tempfile.TemporaryDirectory() as root:
@@ -288,18 +305,19 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             self.assertEqual(model.read_bytes(), original)
             self.assertEqual(json.loads((report / 'validation.json').read_text())['thick']['count'], 2)
 
-    def create_run(self, root, angle_shift=0):
+    def create_run(self, root, angle_shift=0, setup=None):
         root = Path(root)
         run = root / 'run'
         run.mkdir()
-        setup = profile_fixture()
+        setup = profile_fixture() if setup is None else setup
         save_setup(run / 'setup.json', setup)
         offset = 1_000_000_000_000
-        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
+        dimensions = setup['profile']['shared']['physical_assembly']['thick_plate_mm']
+        sheet = dict(name='thick plate', plates={'thick': list(dimensions)})
         metadata = dict(schema_version=3, run_id='synthetic-v3', state='complete',
             setup_id=setup['setup_id'], calibration_ranges=setup['calibration_ranges'],
             started_epoch_s=1000., ended_epoch_s=1140., pi_boot_id='boot', sample_count=1401,
-            sheet=sheet, sheet_id=sheet_identity(sheet),
+            sheet=sheet, sheet_id=sheet_identity(sheet, dimensions=dimensions),
             clock_anchor={'epoch_ns':offset,'boot_ns':offset,'offset_ns':0,'uncertainty_s':0.001},
             final_clock_anchor={'epoch_ns':offset+140_000_000_000,'boot_ns':offset+140_000_000_000,
                                 'offset_ns':0,'uncertainty_s':0.001})

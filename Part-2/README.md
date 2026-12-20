@@ -1,6 +1,6 @@
 # Part 2 — camera wind sensor
 
-The camera tracks the **green** marker on one **70 × 60 × 3 mm** acrylic plate.
+The camera tracks the **green** marker on one **60 × 60 × 6 mm** acrylic plate.
 The **orange** hinge marker and **red** backplate reference define the angle
 reference. The measured deflection is converted to wind speed by the curve
 fitted from the tunnel reference CSV.
@@ -360,7 +360,10 @@ Tuning, the active setup and the active calibration are local Pi files
 ignored by Git. Recordings and snapshots under `sensor_runs/` can be tracked.
 The single-plate workflow uses version 3 artifacts.
 Start with new tuning, setup, and calibration for this assembly. Keep earlier
-runs and their reference CSVs as historical records.
+runs and their reference CSVs as historical records. Runs recorded with the
+previous dimension metadata can still be analysed against their own saved
+setup. A new setup records the corrected 60 × 60 × 6 mm dimensions and has a
+corresponding calibration identity.
 
 The Python tests run on a development computer without a camera:
 
