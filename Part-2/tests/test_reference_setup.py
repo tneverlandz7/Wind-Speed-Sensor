@@ -1,4 +1,3 @@
-from copy import deepcopy
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -11,17 +10,19 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from marker_profiles import MarkerProfiles
-from sensor_setup import (_fixed_centres, begin_setup_preview, reusable_profile,
-                          missing_sweep_checks, validate_template_stability, capture_reference_alignment,
+from wind.preview import render_observation
+from wind.marker_profiles import MarkerProfiles
+from wind.startup import fixed_centres, capture_reference_alignment
+from sensor_setup import (begin_setup_preview, reusable_profile,
+                          validate_template_stability,
                           capture_template, capture_alignment_zeros)
-from marker_profiles import save_marker_profiles
+from wind.marker_profiles import save_marker_profiles
 from test_reference_config import profile_fixture
 
 
 class ReferenceSetupTests(unittest.TestCase):
     def test_setup_refuses_tuning_saved_at_a_different_frame_period(self):
-        from sensor_io import write_json
+        from wind.sensor_io import write_json
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'colour_settings.json'
             write_json(path, dict(version=3, roles=MarkerProfiles().payload(), frame_duration_us=12500,
@@ -29,13 +30,13 @@ class ReferenceSetupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'frame period'):
                 begin_setup_preview(None, path)
 
-    def test_thick_only_setup_saves_with_or_without_a_manual_sweep(self):
-        for record_sweep in (True, False):
-            with self.subTest(record_sweep=record_sweep):
-                self._check_thick_only_setup(record_sweep)
+    def test_thick_only_setup_saves_with_or_without_a_preview_zero(self):
+        for use_zero in (True, False):
+            with self.subTest(use_zero=use_zero):
+                self._check_thick_only_setup(use_zero)
 
-    def _check_thick_only_setup(self, record_sweep):
-        from sensor_config import load_setup
+    def _check_thick_only_setup(self, use_zero):
+        from wind.sensor_config import load_setup
         from sensor_setup import main
         from test_reference_tracking import assembly
 
@@ -50,20 +51,17 @@ class ReferenceSetupTests(unittest.TestCase):
             return frame
 
         class Camera:
+            def camera_configuration(self): return {"main":{"size":(360,320)}}
             def __enter__(self): return self
             def __exit__(self, *args): pass
             def set_controls(self, controls): pass
             def start(self): pass
             def stop(self): pass
 
-        if record_sweep:
-            preview_frames = [scene_at(degrees) for degrees in (0, -5, -10, -15, -20, -20, -20)]
-            keys = [13, ord('g'), -1, -1, -1, ord('g'), ord('f'), ord('s')]
-        else:
-            preview_frames = [base, base]
-            keys = [13, ord('s'), ord('q')]
+        preview_frames = [base, scene_at(15)] if use_zero else [base]
+        keys = [13, 13] + ([ord('z')] if use_zero else []) + [ord('s')]
         frames = iter([base, base, *preview_frames])
-        fail_first_template = not record_sweep
+        fail_first_template = not use_zero
         def stationary_batch(camera, observe, title, duration=5.0):
             nonlocal fail_first_template
             sample, _ = observe(base)
@@ -77,32 +75,40 @@ class ReferenceSetupTests(unittest.TestCase):
             setup_path = root / 'sensor_setup.json'
             save_marker_profiles(root / 'colour_settings.json', MarkerProfiles(), controls, True)
             with (patch.dict(sys.modules, {'picamera2': SimpleNamespace(Picamera2=Camera)}),
-                  patch('sensor_setup.ROOT', root), patch('sensor_setup.SETUP_PATH', setup_path),
+                  patch('sensor_setup.COLOUR_PATH', root / 'colour_settings.json'), patch('sensor_setup.SETUP_PATH', setup_path),
                   patch('sensor_setup.MODEL_PATH', root / 'calibration.json'),
                   patch('sensor_setup.configure_camera'),
-                  patch('sensor_setup.capture_frame', side_effect=lambda camera: (next(frames), {})),
-                  patch('sensor_setup.capture_stable_angles', side_effect=stationary_batch),
+                  patch('sensor_setup.capture_frame', side_effect=lambda camera: (next(frames), controls)) as grab,
+                  patch('wind.startup.capture_frame', grab),
+                  patch('wind.startup.capture_stable_angles', side_effect=stationary_batch),
                   patch('sensor_setup.cv2.imshow') as show, patch('sensor_setup.cv2.destroyAllWindows'),
                   patch('sensor_setup.cv2.waitKey', side_effect=keys),
-                  patch('builtins.input', side_effect=(['n', '', 'yes'] if record_sweep
-                                                      else ['n', '', '', 'yes']))):
+                  patch('sensor_setup.cv2.namedWindow'), patch('sensor_setup.cv2.setMouseCallback'),
+                  patch('sensor_setup.cv2.destroyWindow'), patch('sensor_setup.cv2.createTrackbar'),
+                  patch.multiple(cv2,setTrackbarMin=lambda *args:None,setTrackbarPos=lambda *args:None),
+                  patch('sensor_setup.cv2.getTrackbarPos', side_effect=lambda k,w:1000 if k=='Exposure us' else 10),
+                  patch('sensor_setup.time.monotonic',side_effect=iter(range(20))),
+                  patch('sensor_setup.render_observation', wraps=render_observation) as render,
+                  patch('builtins.input', side_effect=[''] if use_zero else ['', ''])):
                 main()
             framing = show.call_args_list[0].args[1]
             self.assertGreater(framing[248, 407, 0], 100)  # Magenta tint inside the green patch.
-            self.assertTrue(setup_path.is_file(), 'Setup should save even if the operator skipped the sweep.')
+            self.assertTrue(setup_path.is_file(), 'Setup should save with or without preview zero.')
             saved = load_setup(setup_path)
             self.assertFalse(saved['crop_enabled'])
             self.assertNotIn('enabled', saved)
             self.assertIsNotNone(saved['profile']['plates']['thick']['template'])
-            if record_sweep:
-                low, high = saved['session_geometry']['sweeps']['thick']
-                self.assertGreater(high - low, 19)
+            self.assertNotIn('sweeps', saved['session_geometry'])
+            self.assertNotIn('zero_checks', saved)
+            row = render.call_args.args[3]
+            if use_zero:
+                self.assertAlmostEqual(row['thick_deflection_deg'], 15, delta=1)
             else:
-                self.assertNotIn('sweeps', saved['session_geometry'])
+                self.assertIsNone(row.get('thick_deflection_deg'))
 
     def test_setup_preserves_failed_newer_check_across_flag_change(self):
-        from plate_calibration import PlateCurve
-        from reference_config import make_reference_setup
+        from wind.plate_calibration import PlateCurve
+        from wind.assembly import make_reference_setup
         previous = profile_fixture()
         previous['zero_checks'] = {'thick': dict(setup_id=previous['setup_id'], valid_count=0,
                                                 measured_at_epoch_s=30)}
@@ -127,7 +133,7 @@ class ReferenceSetupTests(unittest.TestCase):
         return frame
 
     def test_fixed_reference_centres_and_area_ratios_share_one_clear_frame(self):
-        centres, ratios = _fixed_centres(self.scene(), MarkerProfiles(), (0, 0, 260, 220))
+        centres, ratios = fixed_centres(self.scene(), MarkerProfiles(), (0, 0, 260, 220))
         self.assertEqual(centres['yellow'], (100.0, 60.0))
         self.assertEqual(centres['red'], (100.0, 160.0))
         self.assertGreater(ratios['yellow'], 0)
@@ -137,7 +143,7 @@ class ReferenceSetupTests(unittest.TestCase):
         profiles = MarkerProfiles()
         roi = (0, 0, 260, 220)
         frame = self.scene()
-        refs, _ = _fixed_centres(frame, profiles, roi)
+        refs, _ = fixed_centres(frame, profiles, roi)
         frame[50:71, 135:176] = (0, 255, 0)
         frame[135:156, 155:196] = (255, 0, 0)
         original = frame.copy()
@@ -150,7 +156,7 @@ class ReferenceSetupTests(unittest.TestCase):
         for label, (x, y), box_x, box_colour, capture in captures:
             with (
                 self.subTest(stage=label),
-                patch('sensor_setup.capture_frame', return_value=(frame, {})),
+                patch('wind.startup.capture_frame', return_value=(frame, {})),
                 patch('sensor_setup.time.monotonic', side_effect=[0] + [0.1] * 30 + [2]),
                 patch('sensor_setup.cv2.imshow') as show,
                 patch('sensor_setup.cv2.waitKey', return_value=-1),
@@ -167,14 +173,14 @@ class ReferenceSetupTests(unittest.TestCase):
 
     def test_setup_refuses_ambiguous_fixed_references(self):
         with self.assertRaisesRegex(ValueError, 'orange'):
-            _fixed_centres(self.scene(duplicate=True), MarkerProfiles(), (0, 0, 260, 220))
+            fixed_centres(self.scene(duplicate=True), MarkerProfiles(), (0, 0, 260, 220))
 
     def test_fixed_references_require_a_stable_unambiguous_full_frame_batch(self):
         def capture(frames):
             def batch(camera, observe, title, duration=5.0):
                 self.assertEqual(duration, 2.0)
                 return [observe(frame)[0] for frame in frames]
-            with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+            with patch('wind.startup.capture_stable_angles', side_effect=batch):
                 return capture_reference_alignment(None, MarkerProfiles(), (260, 220))
 
         scene = self.scene()
@@ -192,11 +198,11 @@ class ReferenceSetupTests(unittest.TestCase):
         frame[50:71, 129:142] = (0, 255, 0)
         shifted_up = np.roll(frame, -2, axis=0)
         shifted_down = np.roll(frame, 2, axis=0)
-        refs, _ = _fixed_centres(frame, MarkerProfiles(), (0, 0, 260, 220))
+        refs, _ = fixed_centres(frame, MarkerProfiles(), (0, 0, 260, 220))
 
         def batch(camera, observe, title, duration=5.0):
             return [observe(item)[0] for item in [shifted_up, shifted_down]*18]
-        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+        with patch('wind.startup.capture_stable_angles', side_effect=batch):
             template = capture_template(None, MarkerProfiles(), 'green', (0, 0, 260, 220), refs)
         self.assertAlmostEqual(template['radius_ratio'], .35, places=2)
 
@@ -207,10 +213,10 @@ class ReferenceSetupTests(unittest.TestCase):
         profiles = MarkerProfiles()
         profiles.green = replace(profiles.green, close_gap=2)
         roi = (0, 0, 260, 220)
-        refs, _ = _fixed_centres(frame, profiles, roi)
+        refs, _ = fixed_centres(frame, profiles, roi)
         def batch(camera, observe, title, duration=5.0):
             return [observe(frame)[0] for _ in range(30)]
-        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+        with patch('wind.startup.capture_stable_angles', side_effect=batch):
             template = capture_template(None, profiles, 'green', roi, refs)
         self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
 
@@ -220,13 +226,13 @@ class ReferenceSetupTests(unittest.TestCase):
         frame = self.scene()
         frame[50:71, 135:176] = (0, 255, 0)
         frame[120:127, 212:219] = (0, 255, 0)
-        refs, _ = _fixed_centres(frame, profiles, roi)
+        refs, _ = fixed_centres(frame, profiles, roi)
 
         def batch(camera, observe, title, duration):
             sample, _ = observe(frame)
             return [sample] * 30
 
-        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+        with patch('wind.startup.capture_stable_angles', side_effect=batch):
             template = capture_template(None, profiles, 'green', roi, refs)
         self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
 
@@ -235,12 +241,12 @@ class ReferenceSetupTests(unittest.TestCase):
         roi = (0, 0, 260, 220)
         frame = self.scene()
         cv2.circle(frame, (155, 60), 12, (0, 255, 0), -1)
-        refs, _ = _fixed_centres(frame, profiles, roi)
+        refs, _ = fixed_centres(frame, profiles, roi)
 
         def batch(camera, observe, title, duration):
             return [observe(frame)[0] for _ in range(30)]
 
-        with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+        with patch('wind.startup.capture_stable_angles', side_effect=batch):
             with self.assertRaisesRegex(ValueError, r'0/30.*fully exposed rectangular marker'):
                 capture_template(None, profiles, 'green', roi, refs)
 
@@ -248,7 +254,7 @@ class ReferenceSetupTests(unittest.TestCase):
         profiles = MarkerProfiles()
         roi = (0, 0, 260, 220)
         missing = self.scene()
-        refs, _ = _fixed_centres(missing, profiles, roi)
+        refs, _ = fixed_centres(missing, profiles, roi)
         for role, bgr in [('green', (0, 255, 0)),]:
             frame = missing.copy()
             frame[50:71, 135:176] = bgr
@@ -258,7 +264,7 @@ class ReferenceSetupTests(unittest.TestCase):
                         self.assertEqual(duration, 2.0)
                         return [observe(frame)[0]] * good + [observe(missing)[0]] * missed
 
-                    with patch('sensor_setup.capture_stable_angles', side_effect=batch):
+                    with patch('wind.startup.capture_stable_angles', side_effect=batch):
                         if should_pass:
                             template = capture_template(None, profiles, role, roi, refs)
                             self.assertAlmostEqual(template['radius_ratio'], .55, places=2)
@@ -268,6 +274,7 @@ class ReferenceSetupTests(unittest.TestCase):
 
     def test_setup_reuses_camera_controls_saved_by_three_role_tuning(self):
         class Camera:
+            def camera_configuration(self): return {"main":{"size":(360,320)}}
             controls=None
             started=False
             def set_controls(self, controls): self.controls=controls
@@ -289,19 +296,87 @@ class ReferenceSetupTests(unittest.TestCase):
         previous=profile_fixture()
         profiles=MarkerProfiles(controls={'ExposureTime':1000,'AnalogueGain':1.0,'ColourGains':(1.2,1.4)})
         self.assertIs(reusable_profile(previous,profiles),previous['profile'])
-        legacy = deepcopy(previous)
-        legacy['profile']['shared']['physical_assembly']['thick_plate_mm'] = [70, 60, 3]
-        self.assertIsNone(reusable_profile(legacy, profiles))
         changed=MarkerProfiles(controls=profiles.controls)
         changed.green=type(changed.green)(lower=(36,100,100),upper=changed.green.upper)
         self.assertIs(reusable_profile(previous,changed),previous['profile'])
         changed.red=type(changed.red)(lower=(171,100,100),upper=changed.red.upper)
         self.assertIsNone(reusable_profile(previous,changed))
 
-    def test_full_sweep_confirmation_requires_each_enabled_plate_to_move(self):
-        angles = {'thick': [-8, 12]}
-        self.assertEqual(missing_sweep_checks(angles, {'thick': [-8, -3, 2, 7, 12]}), [])
-        self.assertEqual(missing_sweep_checks(angles, {'thick': [-8, 12]}), ['thick'])
+    def test_control_change_keeps_calibration_and_refreshes_session(self):
+        from wind.assembly import relock_profile, make_reference_setup
+        previous = profile_fixture()
+        changed = MarkerProfiles(controls=dict(ExposureTime=2000, AnalogueGain=2., ColourGains=(1.,1.)))
+        cached = reusable_profile(previous, changed)
+        updated = relock_profile(cached, changed.controls)
+        setup = make_reference_setup(updated, previous['session_geometry'])
+        self.assertEqual(setup['plate_ids'],previous['plate_ids'])
+        self.assertNotEqual(setup['setup_id'],previous['setup_id'])
+        self.assertEqual(setup['controls'],changed.controls)
+        self.assertEqual(previous['controls']['ExposureTime'],1000)
+
+    def test_sensor_mode_change_prevents_reuse(self):
+        from copy import deepcopy
+        setup = deepcopy(profile_fixture())
+        setup['profile']['shared']['camera']['sensor']['bit_depth'] = 12
+        self.assertIsNone(reusable_profile(setup, MarkerProfiles(controls=setup['controls'])))
+
+    def test_manual_exposure_saves_settled_metadata(self):
+        from wind.startup import adjust_camera
+        from test_reference_tracking import assembly
+        from test_colour_live import FakeUI, FakeCamera
+        ui = FakeUI([-1,13,13])
+        camera = FakeCamera()
+        initial = dict(ExposureTime=1000,AnalogueGain=1.48,ColourGains=(1.6,1.3))
+        actual = dict(initial,ExposureTime=1980)
+        def press(delay):
+            ui.sliders['Exposure us']=2000
+            return next(ui.keys)
+        ui.waitKey=press
+        with (patch('wind.startup.capture_frame',side_effect=[(assembly(),m) for m in (initial,initial,actual)]),
+              patch('sensor_setup.time.monotonic',side_effect=iter(range(20)))):
+            saved = adjust_camera(camera, MarkerProfiles(), initial, ui)
+        self.assertEqual(camera.controls,[{'ExposureTime':2000}])
+        self.assertEqual(saved,actual)
+
+    def test_quit_at_zero_prompt_cancels_save(self):
+        from wind.startup import CaptureCancelled
+        model = SimpleNamespace(plate='thick')
+        with (patch('sensor_setup.load_bundle',return_value={'curves':{'thick':model}}),
+              patch('builtins.input',return_value='q'), self.assertRaises(CaptureCancelled)):
+            capture_alignment_zeros(None,profile_fixture(),None,None)
+
+    def test_incompatible_curve_explains_reactivation(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        output = StringIO()
+        with patch('sensor_setup.load_bundle',return_value={'curves':{}}), redirect_stdout(output):
+            capture_alignment_zeros(None,profile_fixture(),None,None)
+        self.assertIn('calibrate_from_csv.py',output.getvalue())
+
+    def test_auto_blocks_enter_until_locked(self):
+        from wind.startup import adjust_camera
+        from test_reference_tracking import assembly
+        from test_colour_live import FakeUI, FakeCamera
+        ui = FakeUI([ord('a'),13,ord('l'),13])
+        camera = FakeCamera()
+        actual = dict(ExposureTime=1850, AnalogueGain=1.48, ColourGains=(1.6,1.3))
+        with (patch('wind.startup.capture_frame',return_value=(assembly(),actual)),
+              patch('sensor_setup.time.monotonic',side_effect=iter(range(20)))):
+            saved = adjust_camera(camera,MarkerProfiles(),dict(actual,ExposureTime=1000),ui)
+        self.assertEqual(saved,actual)
+        self.assertEqual([item['AeEnable'] for item in camera.controls],[True,False])
+        self.assertEqual(ui.sliders['Gain x10'],15)
+
+    def test_crop_selection_and_saved_corners(self):
+        from sensor_setup import choose_roi
+        frame = np.zeros((300,500,3),np.uint8)
+        def drag(name, callback):
+            callback(cv2.EVENT_LBUTTONDOWN,40,60,0,None)
+            callback(cv2.EVENT_LBUTTONUP,640,460,0,None)
+        with (patch('cv2.imshow'), patch('cv2.namedWindow'),patch('cv2.destroyWindow'),
+              patch('cv2.setMouseCallback',side_effect=drag),patch('cv2.waitKey',side_effect=[13,ord('r')])):
+            self.assertEqual(choose_roi(frame), (20,30,300,200))
+            self.assertEqual(choose_roi(frame,previous=(1,2,400,250)),(1,2,400,250))
 
     def test_template_capture_requires_sample_count_fraction_and_stability(self):
         self.assertTrue(validate_template_stability([2.0]*30,30))

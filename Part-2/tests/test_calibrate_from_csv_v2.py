@@ -11,12 +11,12 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import calibrate_from_csv
 from calibrate_from_csv import analyse_run, activate_analysis, analyse_validation_run
-from calibration_recording import sheet_identity
-from marker_profiles import profiles_from_payload
-from plate_calibration import load_bundle
-from reference_config import build_assembly_profile, make_reference_setup
-from sensor_config import load_setup, save_setup
-from sensor_runtime import check_session_zero
+from wind.assembly import sheet_identity
+from wind.marker_profiles import profiles_from_payload
+from wind.plate_calibration import load_bundle
+from wind.assembly import build_assembly_profile, make_reference_setup
+from wind.sensor_config import load_setup, save_setup
+from wind.sensor_runtime import check_session_zero
 from test_reference_config import profile_fixture
 
 
@@ -33,22 +33,48 @@ WINDOWS = [
 
 
 class OfflineThickPlateCalibrationTests(unittest.TestCase):
-    def test_historical_dimensions_use_the_recorded_setup(self):
-        current = profile_fixture()
-        self.assertEqual(current['profile']['shared']['physical_assembly']['thick_plate_mm'], [60, 60, 6])
-        profile = current['profile']
-        shared = profile['shared']
-        legacy_profile = build_assembly_profile(
-            profiles_from_payload(profile['roles'], shared['camera']['controls']),
-            {'thick': profile['plates']['thick']['template']}, shared['fixed_area_ratios'],
-            camera=shared['camera'], physical_assembly={'thick_plate_mm': [70, 60, 3]})
-        legacy = make_reference_setup(legacy_profile, current['session_geometry'])
-        with tempfile.TemporaryDirectory() as root:
-            run, reference = self.create_run(root, setup=legacy)
-            analysis = analyse_run(run, reference)
-            manifest = json.loads((analysis / 'analysis.json').read_text())
-            self.assertTrue(manifest['activation_ready']['thick'])
-            self.assertEqual(manifest['plate_ids'], legacy['plate_ids'])
+    def test_high_speed_fit_validation_and_activation(self):
+        windows = WINDOWS + [('high', 'cal', 130, 139, 12, 36)]
+        windows = [(name, role, start, end, 13, 38) if name == 'thick-val'
+                   else (name, role, start, end, speed, angle)
+                   for name, role, start, end, speed, angle in windows]
+        with tempfile.TemporaryDirectory() as root, patch.dict(globals(), WINDOWS=windows):
+            run, reference = self.create_run(root)
+            folder = analyse_run(run, reference)
+            active = Path(root) / 'active.json'
+            activate_analysis(folder, active, run / 'setup.json')
+            curve = load_bundle(active, load_setup(run / 'setup.json'))['curves']['thick']
+            self.assertEqual(curve.speed_max, 12)
+            self.assertGreater(curve.predict(18), 12)
+            self.assertIn('extrapolated', (folder / 'review.txt').read_text())
+            stats = json.loads((folder / 'validation.json').read_text())['thick']
+            self.assertEqual((stats['count'], stats['rejected_count']), (1, 1))
+
+    def test_combined_uses_separate_zeros_and_preserves_recordings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for label, shift in [('old', 0), ('new', 3)]:
+                directory = root / label
+                directory.mkdir()
+                run, ref = self.create_run(directory, angle_shift=shift)
+                ref.rename(run / 'reference.csv')
+                meta = json.loads((run / 'run.json').read_text())
+                (run / 'run.json').write_text(json.dumps(dict(meta, run_id=label)))
+                for f in run.iterdir():
+                    f.rename(directory / f.name)
+            plan = {'new/thick-2': 'exclude', 'new/thick-5': 'val'}
+            (root / 'roles.json').write_text(json.dumps(plan))
+            folder = calibrate_from_csv.analyse_combined(root)
+            points = json.loads((folder / 'points.json').read_text())
+            by_name = {p['window_name']: p for p in points}
+            self.assertNotIn('new/thick-2', by_name)
+            self.assertEqual(by_name['new/thick-5']['role'], 'validation')
+            self.assertEqual(by_name['old/thick-5']['mean_angle_deg'], 6)
+            self.assertEqual(by_name['new/thick-5']['mean_angle_deg'], 6)
+            self.assertIn('thick-5,cal', (root / 'new/windows.csv').read_text())
+            active = activate_analysis(folder, root / 'model.json', root / 'new/setup.json')
+            self.assertEqual(active['curves']['thick'].baseline_angle, 23)
+            self.assertEqual(active['zero_evidence']['thick']['mean_angle_deg'], 23)
 
     def test_fitted_curve_can_activate_without_usable_validation(self):
         for has_validation in (True, False):
@@ -143,10 +169,10 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
                     self.assertAlmostEqual(window['std_angle_deg'], 2)
 
     def test_reviewed_curves_work_through_live_entry_point_and_realign_independently(self):
-        from plate_calibration import load_bundle
-        from reference_config import make_reference_setup
-        from reference_tracking import detect_reference_markers
-        from sensor_config import load_setup, tracking_config
+        from wind.plate_calibration import load_bundle
+        from wind.assembly import make_reference_setup
+        from wind.tracking import detect_reference_markers
+        from wind.sensor_config import load_setup, tracking_config
         from test_sensor_session_v2 import SingleFrameCamera
         from test_reference_tracking import assembly
         from wind_sensor import run_sensor
@@ -305,19 +331,18 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             self.assertEqual(model.read_bytes(), original)
             self.assertEqual(json.loads((report / 'validation.json').read_text())['thick']['count'], 2)
 
-    def create_run(self, root, angle_shift=0, setup=None):
+    def create_run(self, root, angle_shift=0):
         root = Path(root)
         run = root / 'run'
         run.mkdir()
-        setup = profile_fixture() if setup is None else setup
+        setup = profile_fixture()
         save_setup(run / 'setup.json', setup)
         offset = 1_000_000_000_000
-        dimensions = setup['profile']['shared']['physical_assembly']['thick_plate_mm']
-        sheet = dict(name='thick plate', plates={'thick': list(dimensions)})
+        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
         metadata = dict(schema_version=3, run_id='synthetic-v3', state='complete',
             setup_id=setup['setup_id'], calibration_ranges=setup['calibration_ranges'],
             started_epoch_s=1000., ended_epoch_s=1140., pi_boot_id='boot', sample_count=1401,
-            sheet=sheet, sheet_id=sheet_identity(sheet, dimensions=dimensions),
+            sheet=sheet, sheet_id=sheet_identity(sheet),
             clock_anchor={'epoch_ns':offset,'boot_ns':offset,'offset_ns':0,'uncertainty_s':0.001},
             final_clock_anchor={'epoch_ns':offset+140_000_000_000,'boot_ns':offset+140_000_000_000,
                                 'offset_ns':0,'uncertainty_s':0.001})
@@ -364,9 +389,9 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             self.assertEqual(manifest['uncovered_mps'][1], [9, 10])
             report=json.loads((analysis/'validation.json').read_text())
             self.assertEqual(report['thick']['count'],2)
-            from plate_calibration import load_bundle
-            from sensor_config import load_setup
-            from sensor_runtime import check_session_zero
+            from wind.plate_calibration import load_bundle
+            from wind.sensor_config import load_setup
+            from wind.sensor_runtime import check_session_zero
             setup = load_setup(run / 'setup.json')
             loaded = load_bundle(analysis / 'calibration.json', setup)
             self.assertTrue(all(check_session_zero(setup, loaded, curve)
@@ -380,7 +405,7 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             active=Path(root)/'active.json'
             activate_analysis(analysis,active,setup_path=run/'setup.json')
             setup=json.loads((run/'setup.json').read_text())
-            from reference_config import make_reference_setup
+            from wind.assembly import make_reference_setup
             geometry=dict(setup['session_geometry']);geometry['yellow']=list(geometry['yellow'])
             geometry['yellow'][0]+=2;geometry['red']=list(geometry['red']);geometry['red'][0]+=2
             moved=make_reference_setup(setup['profile'],geometry)
@@ -413,7 +438,7 @@ class OfflineThickPlateCalibrationTests(unittest.TestCase):
             with (
                 patch.object(calibrate_from_csv, 'MODEL_PATH', active),
                 patch.object(calibrate_from_csv, 'SETUP_PATH', setup_path),
-                patch('builtins.input', side_effect=[str(run), str(reference), '', '', 'yes']),
+                patch('builtins.input', side_effect=[str(run), str(reference), '', '', '', 'Y']),
             ):
                 new_analysis = calibrate_from_csv.main()
 

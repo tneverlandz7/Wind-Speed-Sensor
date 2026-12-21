@@ -5,11 +5,11 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from calibration_recording import parse_recording_command
-from marker_profiles import MarkerProfiles, PLATE_ROLES
-from reference_calibration import select_calibration_plate
-from sensor_runtime import CSV_FIELDS, MODEL_FIELDS
-from sensor_config import load_setup
+from wind.calibration_recording import parse_recording_command
+from wind.marker_profiles import MarkerProfiles, PLATE_ROLES
+from wind.window_analysis import select_calibration_plate
+from wind.sensor_runtime import CSV_FIELDS, MODEL_FIELDS
+from wind.sensor_config import load_setup
 from colour_test import run_colour_test
 from test_colour_live import FakeCamera, FakeUI
 
@@ -24,7 +24,7 @@ class SinglePlateTests(unittest.TestCase):
 
     def test_thick_is_the_only_target_at_positive_tunnel_speeds(self):
         domain = {'overall_min_mps': 0, 'overall_max_mps': 10}
-        for speed, target in [(0, None), (2, 'thick'), (10, 'thick'), (10.1, None)]:
+        for speed, target in [(0, None), (2, 'thick'), (10, 'thick'), (10.1, 'thick')]:
             self.assertEqual(select_calibration_plate(speed, domain), target)
         self.assertEqual(parse_recording_command('begincal thick low'), ('cal', 'thick', 'low'))
         with self.assertRaises(ValueError):

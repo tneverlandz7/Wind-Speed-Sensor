@@ -18,7 +18,7 @@ class MarkerProfileTests(unittest.TestCase):
         metadata = dict(ExposureTime=20000, AnalogueGain=1, ColourGains=(1, 1))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'settings.json'
-            with patch('camera_config.LONG_EXPOSURE', True, create=True):
+            with patch('wind.camera_config.LONG_EXPOSURE', True, create=True):
                 api.save_marker_profiles(path, api.MarkerProfiles(), metadata, True)
             profiles = api.load_marker_profiles(path)
         self.assertEqual(profiles.frame_duration_us, 25000)
@@ -29,7 +29,7 @@ class MarkerProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'settings.json'
             metadata = dict(ExposureTime=10000, AnalogueGain=1, ColourGains=(1, 1))
-            with patch('camera_config.FLICKER_50HZ', True):
+            with patch('wind.camera_config.FLICKER_50HZ', True):
                 api.save_marker_profiles(path, api.MarkerProfiles(), metadata, True)
             self.assertEqual(json.loads(path.read_text())['frame_duration_us'], 12500)
             profiles = api.load_marker_profiles(path)
@@ -37,7 +37,7 @@ class MarkerProfileTests(unittest.TestCase):
             self.assertEqual(profiles.controls['ExposureTime'], 10000)
 
     def test_pretemplate_diagnostics_show_small_raw_fragments_and_tentative_group(self):
-        from colour_processing import ColourSettings, analyse_colour
+        from wind.colour_processing import ColourSettings, analyse_colour
         frame = np.zeros((80, 120, 3), np.uint8)
         frame[30:42, 20:29] = (0, 255, 0)
         frame[30:42, 31:40] = (0, 255, 0)
@@ -49,8 +49,8 @@ class MarkerProfileTests(unittest.TestCase):
         self.assertEqual(result.mask[35, 30], 255)
 
     def api(self):
-        self.assertIsNotNone(importlib.util.find_spec('marker_profiles'), 'four-role persistence is missing')
-        import marker_profiles
+        self.assertIsNotNone(importlib.util.find_spec('wind.marker_profiles'), 'four-role persistence is missing')
+        from wind import marker_profiles
         return marker_profiles
 
     def test_three_roles_roundtrip_actual_controls_and_obsolete_rejection(self):
@@ -72,7 +72,7 @@ class MarkerProfileTests(unittest.TestCase):
     def test_real_hue_roles_and_raw_mask_survives_closing(self):
         api = self.api()
         from dataclasses import replace
-        from colour_processing import colour_masks
+        from wind.colour_processing import colour_masks
         profiles = api.MarkerProfiles()
         for hue, owner in [(10, 'red'), (11, 'yellow'), (16, 'yellow'), (24, 'yellow'),
                            (30, None), (35, 'green'), (110, None), (175, 'red'), (3, 'red')]:

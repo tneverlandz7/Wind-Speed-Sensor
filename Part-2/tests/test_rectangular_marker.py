@@ -285,7 +285,7 @@ class RectangleTests(unittest.TestCase):
         full, pivot, reference = scene()
         template = api.learn_marker_template(full, pivot, reference)
         empty = np.zeros_like(full)
-        with patch('rectangular_marker.cv2.distanceTransform', wraps=cv2.distanceTransform) as distances:
+        with patch('wind.rectangular_marker.cv2.distanceTransform', wraps=cv2.distanceTransform) as distances:
             fit = api.fit_rectangular_marker(empty, empty, pivot, reference, template, (0, 0, 360, 320))
         self.assertEqual(fit.status, 'not_visible')
         distances.assert_not_called()
@@ -378,7 +378,7 @@ class RectangleTests(unittest.TestCase):
         self.assertIsNone(fit.angle_deg)
 
     def test_verified_sweep_excludes_even_a_full_marker(self):
-        from rectangular_marker import learn_marker_template, fit_rectangular_marker
+        from wind.rectangular_marker import learn_marker_template, fit_rectangular_marker
         mask = np.zeros((240, 260), np.uint8)
         mask[150:171, 180:221] = 255
         pivot, reference = (100, 160), (100, 50)
@@ -388,8 +388,8 @@ class RectangleTests(unittest.TestCase):
         self.assertFalse(fit.valid)
 
     def api(self):
-        self.assertIsNotNone(importlib.util.find_spec('rectangular_marker'), 'rectangle estimator missing')
-        import rectangular_marker
+        self.assertIsNotNone(importlib.util.find_spec('wind.rectangular_marker'), 'rectangle estimator missing')
+        from wind import rectangular_marker
         return rectangular_marker
 
     def test_full_and_split_use_complete_centre(self):

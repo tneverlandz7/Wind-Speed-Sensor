@@ -16,17 +16,18 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sensor_runtime import SensorSession, render_observation
-from sensor_config import tracking_config
+from wind.sensor_runtime import SensorSession
+from wind.preview import render_observation
+from wind.sensor_config import tracking_config
 from test_reference_config import profile_fixture
 from test_reference_tracking import assembly
 from test_reference_tracking import templates
-from calibration_recording import run_recording
-from marker_profiles import MarkerProfiles
-from plate_calibration import PlateCurve
-from reference_config import build_assembly_profile, make_reference_setup
-from reference_tracking import detect_reference_markers
-import sensor_setup
+from wind.calibration_recording import run_recording
+from wind.marker_profiles import MarkerProfiles
+from wind.plate_calibration import PlateCurve
+from wind.assembly import build_assembly_profile, make_reference_setup
+from wind.tracking import detect_reference_markers
+from wind import startup
 from wind_sensor import run_sensor
 
 
@@ -79,8 +80,8 @@ class SensorSessionV2Tests(unittest.TestCase):
         def acquire(camera, observe, title, **kwargs):
             return [observe(frame)[0] for _ in range(32)]
 
-        with patch('sensor_setup.capture_stable_angles', side_effect=acquire):
-            active = sensor_setup.acquire_run_alignment(None, setup, preview=False)
+        with patch('wind.startup.capture_stable_angles', side_effect=acquire):
+            active = startup.acquire_run_alignment(None, setup, preview=False)
         self.assertEqual(active['session_geometry']['roi'], [170, 20, 190, 220])
         self.assertEqual(active['plate_ids'], setup['plate_ids'])
         self.assertNotIn('zero_checks', active)
@@ -91,6 +92,46 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertEqual(row['yellow_x'], 200)
         self.assertEqual(row['red_x'], 200)
         self.assertAlmostEqual(row['thick_reference_angle_deg'], -90)
+
+    def test_recorder_uses_temporary_masks_for_alignment_and_csv_only(self):
+        import calibrate
+
+        setup = profile_fixture()
+        original = json.dumps(setup)
+        camera = SingleFrameCamera()
+        camera.frame = assembly()
+        camera.stop = lambda: None
+
+        def adjust(camera, profiles, controls, *, saved_roles):
+            self.assertEqual(saved_roles, profiles.roles)
+            profiles.green = replace(profiles.green, lower=(70, 100, 100))
+            profiles.red = replace(profiles.red, min_area=17)
+            return controls
+
+        def align(camera, profiles, size, **options):
+            self.assertEqual(profiles.red.min_area, 17)
+            self.assertFalse(options['warn_area_change'])
+            return setup['session_geometry'], {}
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(sys.modules, picamera2=SimpleNamespace(Picamera2=lambda: nullcontext(camera))),
+            patch('calibrate.RUNS_DIR', Path(folder)),
+            patch('calibrate.load_setup', return_value=setup),
+            patch('calibrate.sys.stdin.isatty', return_value=True),
+            patch('calibrate.start_camera'),
+            patch('calibrate.cv2.destroyAllWindows'),
+            patch('calibrate.TerminalCommands', return_value=SimpleNamespace(poll=lambda: 'stop')),
+            patch('wind.calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
+            patch('wind.calibration_recording.FrameEpochClock', RecordingClock),
+            patch('wind.startup.adjust_camera', side_effect=adjust),
+            patch('wind.startup.capture_reference_alignment', side_effect=align),
+        ):
+            run = calibrate.main()
+            with (run / 'readings.csv').open(newline='') as stream:
+                self.assertEqual(next(csv.DictReader(stream))['thick_status'], 'not_visible')
+            self.assertEqual(json.loads((run / 'setup.json').read_text()), json.loads(original))
+            self.assertEqual(json.dumps(setup), original)
 
     def test_calibration_entry_records_angles_and_snapshot_after_startup_realignment(self):
         import calibrate
@@ -113,9 +154,9 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('calibrate.load_setup', return_value=setup),
             patch('calibrate.start_camera'),
             patch('calibrate.TerminalCommands', return_value=SimpleNamespace(poll=lambda: 'stop')),
-            patch('calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
-            patch('calibration_recording.FrameEpochClock', RecordingClock),
-            patch('sensor_setup.capture_stable_angles', side_effect=acquire),
+            patch('wind.calibration_recording.pi_identity', return_value={'boot_id': 'test'}),
+            patch('wind.calibration_recording.FrameEpochClock', RecordingClock),
+            patch('wind.startup.capture_stable_angles', side_effect=acquire),
         ):
             run = calibrate.main(preview=False)
             saved = json.loads((run / 'setup.json').read_text())
@@ -136,7 +177,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         curve = PlateCurve('thick', setup['plate_ids']['thick'], -95, (2, 8), (2, 8), 2, 8)
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={'thick': curve})
-        angles = iter((None, -94, None, -92))
+        angles = iter((None, -94, None, -92, -83.06))
 
         def zero_samples(camera, observe, title, **kwargs):
             self.assertEqual(kwargs.get('duration'), 2)
@@ -149,9 +190,10 @@ class SensorSessionV2Tests(unittest.TestCase):
             patch('wind_sensor.render_observation'),
             patch('wind_sensor.cv2.imshow'),
             patch('wind_sensor.cv2.getWindowProperty', return_value=1),
-            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzzzq')),
+            patch('wind_sensor.cv2.waitKey', side_effect=map(ord, 'zzzzzq')),
             patch('wind_sensor.cv2.destroyAllWindows'),
-            patch('sensor_setup.capture_stable_angles', side_effect=zero_samples),
+            patch('wind.startup.capture_stable_angles', side_effect=zero_samples),
+            patch('builtins.print') as messages,
         ):
             path = run_sensor(camera, setup, bundle, folder, fixed_references=True,
                               publish_speed=published.append)
@@ -161,11 +203,13 @@ class SensorSessionV2Tests(unittest.TestCase):
         speeds = [float(row['thick_wind_speed_m_s']) if row['thick_wind_speed_m_s'] else None for row in rows]
         self.assertEqual(speeds[:2], [None, None])
         self.assertAlmostEqual(speeds[2], math.sqrt(24))
-        self.assertAlmostEqual(speeds[3], math.sqrt(24))
+        self.assertIsNone(speeds[3])  # A failed repeat check disarms the previous zero.
         self.assertEqual(speeds[4], 2.0)
-        self.assertEqual([speed for speed in published if speed is not None], speeds[2:])
-        self.assertIsNone(published[-2])  # Pause output during the repeated zero check.
-        self.assertEqual(saved['zero_checks']['thick']['mean_angle_deg'], -92)
+        self.assertIsNotNone(speeds[5])
+        messages.assert_any_call('Warning: run zero is +11.94 deg from calibration. Verify airflow is off and the plate is at rest.')
+        self.assertEqual([speed for speed in published if speed is not None], [speeds[2], speeds[4], speeds[5]])
+        self.assertIsNone(published[-1])  # Disarm on exit.
+        self.assertAlmostEqual(saved['zero_checks']['thick']['mean_angle_deg'], -83.06)
         self.assertEqual(saved['zero_checks']['thick']['valid_count'], 10)
         self.assertTrue(saved['zero_checks']['thick']['quality_ok'])
         self.assertNotIn('zero_checks', setup)
@@ -187,6 +231,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertEqual(row['thick_deflection_deg'], 5)
         self.assertEqual(row['thick_boundary_residual_px'], result.plates['thick'].fit.boundary_residual_px)
 
+    @patch('wind.tracking.TRACKING_METHOD', 'rectangle')
     def test_setup_recorder_and_measurement_agree_on_marker_fits(self):
         initial = profile_fixture()
         profiles = MarkerProfiles(controls=initial['controls'])
@@ -196,7 +241,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         setup = make_reference_setup(profile, initial['session_geometry'])
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={})
-        sheet = dict(name='thick plate', plates={'thick': [60, 60, 6.0]})
+        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
         for case in ('closed seam', 'identifiable partial', 'visible skew', 'uncertain sliver', 'missing reference'):
             frame = assembly()
             if case == 'closed seam':
@@ -266,6 +311,7 @@ class SensorSessionV2Tests(unittest.TestCase):
         self.assertGreater(blue, 0)
         self.assertGreater(red, 0)
 
+    @patch('wind.tracking.TRACKING_METHOD', 'rectangle')
     def test_preview_draws_provisional_box_and_line_for_a_rejected_size(self):
         frame = rejected_size_frame()
         setup = profile_fixture()
@@ -279,7 +325,14 @@ class SensorSessionV2Tests(unittest.TestCase):
         np.testing.assert_array_equal(view[-800:][400, 550], (0, 165, 255))
         self.assertGreater(np.count_nonzero(np.all(view[-800:][400, 265:480] == (0, 165, 255), axis=1)), 10)
 
+    def test_default_bounding_recording_and_speed(self):
+        self.check_recording_and_speed('bounding', (0, 255, 0))
+
+    @patch('wind.tracking.TRACKING_METHOD', 'rectangle')
     def test_recording_and_live_speed_use_the_dashed_candidate_when_the_solid_fit_fails(self):
+        self.check_recording_and_speed('', (0, 165, 255))
+
+    def check_recording_and_speed(self, source, colour):
         setup = profile_fixture()
         curve = PlateCurve('thick', setup['plate_ids']['thick'], -95, (2, 8), (2, 8), 2, 8)
         zero = dict(setup_id=setup['setup_id'], mean_angle_deg=-95,
@@ -287,13 +340,13 @@ class SensorSessionV2Tests(unittest.TestCase):
         bundle = dict(setup_id=setup['setup_id'], plate_ids=setup['plate_ids'],
                       ranges=setup['calibration_ranges'], curves={'thick': curve},
                       zero_evidence={'thick': zero})
-        sheet = dict(name='thick plate', plates={'thick': [60, 60, 6.0]})
+        sheet = dict(name='thick plate', plates={'thick': [70, 60, 3.0]})
         camera = SingleFrameCamera()
         camera.frame = rejected_size_frame()
         row, frame, result = SensorSession(camera, setup).read()
         view = render_observation(frame, result, setup, row)
-        np.testing.assert_array_equal(view[-800:][400, 500], (0, 165, 255))
-        np.testing.assert_array_equal(view[-800:][400, 550], (0, 165, 255))
+        np.testing.assert_array_equal(view[-800:][400, 500], colour)
+        np.testing.assert_array_equal(view[-800:][400, 550], colour)
 
         with tempfile.TemporaryDirectory() as folder:
             camera = SingleFrameCamera()
@@ -304,7 +357,7 @@ class SensorSessionV2Tests(unittest.TestCase):
             with (recorded / 'readings.csv').open(newline='') as stream:
                 sample = next(csv.DictReader(stream))
             self.assertEqual(sample['thick_status'], 'ok')
-            self.assertEqual(sample['thick_source'], '')
+            self.assertEqual(sample['thick_source'], source)
             self.assertEqual(float(sample['thick_centre_x']), 220)
             self.assertEqual(float(sample['thick_reference_angle_deg']), -90)
             self.assertEqual(sample['thick_boundary_residual_px'], '')
@@ -314,7 +367,7 @@ class SensorSessionV2Tests(unittest.TestCase):
             path = run_sensor(camera, setup, bundle, folder, preview=False)
             with path.open(newline='') as stream:
                 sample = next(csv.DictReader(stream))
-            self.assertEqual(sample['thick_source'], '')
+            self.assertEqual(sample['thick_source'], source)
             self.assertAlmostEqual(float(sample['thick_wind_speed_m_s']), math.sqrt(34))
 
     def test_one_live_session_emits_thick_plate_angle_and_exposure_time(self):

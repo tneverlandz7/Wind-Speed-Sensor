@@ -4,8 +4,8 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from plate_calibration import PlateCurve
-from sensor_runtime import apply_plate_models, check_session_zero
+from wind.plate_calibration import PlateCurve
+from wind.sensor_runtime import apply_plate_models, check_session_zero
 
 
 def curve(plate, low, high):
@@ -60,18 +60,33 @@ class ReferenceModelRuntimeTests(unittest.TestCase):
         for status, angle, zero_ready, expected in [
             ('hidden', None, True, 'hidden'),
             ('ok', 5., False, 'zero check required'),
-            ('ok', 30., True, 'out of calibration range'),
+            ('ok', 30., True, 'extrapolated'),
             ('ok', 5., True, 'ok'),
         ]:
             row = {'thick_status': status, 'thick_deflection_deg': angle}
             result = apply_plate_models(row, models, {'thick': zero_ready})
             self.assertEqual(result['thick_model_status'], expected)
-            if expected == 'ok':
+            if expected == 'extrapolated':
+                self.assertAlmostEqual(result['thick_wind_speed_m_s'], math.sqrt(151))
+            elif expected == 'ok':
                 self.assertAlmostEqual(result['thick_wind_speed_m_s'], math.sqrt(32.5))
             else:
                 self.assertIsNone(result['thick_wind_speed_m_s'])
 
-    def test_live_zero_accepts_a_steady_offset_up_to_five_degrees(self):
+    def test_live_zero_offset_and_quality_limits(self):
+        model = curve('thick', 0, 4)
+        for sign in (-1, 1):
+            for offset in (5, 5.94, 10, 10.01, 45, 179):
+                evidence = dict(setup_id='same', mean_angle_deg=sign * offset, valid_count=10,
+                                valid_fraction=.9, std_angle_deg=.01844, capture_duration_s=2)
+                setup = dict(setup_id='same', zero_checks={'thick': evidence})
+                self.assertEqual(check_session_zero(setup, {}, model), offset <= 5)
+                self.assertTrue(check_session_zero(setup, {}, model, live_rezero=True))
+                for key, value in [('valid_count', 9), ('valid_fraction', .89), ('std_angle_deg', 1.01)]:
+                    bad = dict(setup, zero_checks={'thick': dict(evidence, **{key: value})})
+                    self.assertFalse(check_session_zero(bad, {}, model, live_rezero=True))
+
+    def test_saved_zero_accepts_a_steady_offset_up_to_five_degrees(self):
         model = curve('thick', 0, 4)
         for offset, std, expected in [(5, .5, True), (-5, .5, True), (5.01, .5, False), (4, 1.01, False)]:
             with self.subTest(offset=offset, std=std):
