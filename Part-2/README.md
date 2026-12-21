@@ -15,6 +15,7 @@ and converts the deflection to m/s using a wind tunnel calibration.
 | New installation or changed paddle | [Prepare the Pi](#raspberry-pi-preparation), then follow stages 1 to 5 |
 | Supplied final recordings | [Reproduce the final calibration](#reproduce-the-final-calibration) |
 | Fresh Pi recording and matching VDAS export | [Fit a calibration](#4-fit-inspect-and-activate-calibration) |
+| Recreate the two demonstration graphs | [Report figures and source CSVs](analysis/README.md) |
 | Logger or cable to check | [Test the serial output](#test-the-serial-output) |
 | Unexpected behaviour | [Troubleshooting](#troubleshooting) |
 
